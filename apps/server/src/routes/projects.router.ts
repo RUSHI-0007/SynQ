@@ -173,8 +173,7 @@ router.post('/scaffold', async (req, res, next) => {
           projectCache.set(projectId, { ...newProject, previewUrl: containerConfig.previewUrl } as any);
           // Persist previewUrl back to Supabase safely
           supabase.from('projects').update({ previewurl: containerConfig.previewUrl }).eq('id', projectId)
-            .then(({ error }) => { if (error) console.warn('[Supabase] previewUrl backfill failed:', error.message); })
-            .catch(err => console.warn('[Supabase] previewUrl backfill crash:', err.message));
+            .then(({ error }) => { if (error) console.warn('[Supabase] previewUrl backfill failed:', error.message); });
         }
         console.log(`[Scaffold] Container ready for project ${projectId}`);
       })

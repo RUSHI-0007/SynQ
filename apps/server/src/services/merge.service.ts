@@ -61,7 +61,7 @@ export class MergeService {
     // Guard: don't allow voting on a resolved request
     const { data: req, error: reqErr } = await supabase
       .from('merge_requests')
-      .select('status')
+      .select('status, project_id')
       .eq('id', requestId)
       .single();
 

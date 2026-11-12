@@ -16,6 +16,41 @@ const envSchema = z.object({
   LIVEKIT_API_KEY: z.string().optional(),
   LIVEKIT_API_SECRET: z.string().optional(),
   LIVEKIT_URL: z.string().url().optional(),
+
+  SANDBOX_PROVIDER: z.enum(['e2b', 'daytona', 'freestyle']).default('e2b'),
+  
+  // E2B Templates
+  E2B_TEMPLATE_NEXTJS_TAILWIND: z.string().optional(),
+  E2B_TEMPLATE_VANILLA_VITE: z.string().optional(),
+  E2B_TEMPLATE_PYTHON_FASTAPI: z.string().optional(),
+  E2B_TEMPLATE_PYTHON_BLANK: z.string().optional(),
+  E2B_TEMPLATE_NODE_BLANK: z.string().optional(),
+  E2B_TEMPLATE_GO_MODULE: z.string().optional(),
+  E2B_TEMPLATE_RUST_CARGO: z.string().optional(),
+  E2B_TEMPLATE_CPP_CMAKE: z.string().optional(),
+  E2B_TEMPLATE_C_MAKE: z.string().optional(),
+
+  // Daytona Templates
+  DAYTONA_TEMPLATE_NEXTJS_TAILWIND: z.string().optional(),
+  DAYTONA_TEMPLATE_VANILLA_VITE: z.string().optional(),
+  DAYTONA_TEMPLATE_PYTHON_FASTAPI: z.string().optional(),
+  DAYTONA_TEMPLATE_PYTHON_BLANK: z.string().optional(),
+  DAYTONA_TEMPLATE_NODE_BLANK: z.string().optional(),
+  DAYTONA_TEMPLATE_GO_MODULE: z.string().optional(),
+  DAYTONA_TEMPLATE_RUST_CARGO: z.string().optional(),
+  DAYTONA_TEMPLATE_CPP_CMAKE: z.string().optional(),
+  DAYTONA_TEMPLATE_C_MAKE: z.string().optional(),
+
+  // Freestyle Templates
+  FREESTYLE_TEMPLATE_NEXTJS_TAILWIND: z.string().optional(),
+  FREESTYLE_TEMPLATE_VANILLA_VITE: z.string().optional(),
+  FREESTYLE_TEMPLATE_PYTHON_FASTAPI: z.string().optional(),
+  FREESTYLE_TEMPLATE_PYTHON_BLANK: z.string().optional(),
+  FREESTYLE_TEMPLATE_NODE_BLANK: z.string().optional(),
+  FREESTYLE_TEMPLATE_GO_MODULE: z.string().optional(),
+  FREESTYLE_TEMPLATE_RUST_CARGO: z.string().optional(),
+  FREESTYLE_TEMPLATE_CPP_CMAKE: z.string().optional(),
+  FREESTYLE_TEMPLATE_C_MAKE: z.string().optional(),
 });
 
 const _env = envSchema.safeParse(process.env);

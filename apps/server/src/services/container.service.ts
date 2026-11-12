@@ -1,68 +1,41 @@
-import Docker from 'dockerode';
+import { Sandbox } from 'e2b';
 import { ContainerConfig, FrameworkTemplate } from '@hackathon/shared-types';
-import path from 'path';
 import { supabase } from '../lib/supabase';
-
-const docker = new Docker();
 
 // ─── Private Helpers ─────────────────────────────────────────────────────────
 
 /**
- * Execute a shell command inside a running container at /workspace.
- * Streams all output to the server's own stdout/stderr for real-time debugging.
+ * Execute a shell command inside a running E2B sandbox at /workspace.
  */
-async function execShell(container: Docker.Container, shellCmd: string): Promise<void> {
-  const exec = await container.exec({
-    Cmd: ['sh', '-c', shellCmd],
-    AttachStdout: true,
-    AttachStderr: true,
-    WorkingDir: '/workspace',
-  });
-  const stream = await exec.start({ Detach: false, hijack: true });
-  docker.modem.demuxStream(stream, process.stdout, process.stderr);
-  await new Promise<void>((resolve, reject) => {
-    stream.on('end', resolve);
-    stream.on('error', reject);
-  });
+async function execShell(sandbox: Sandbox, shellCmd: string): Promise<void> {
+  console.log(`[Sandbox] Executing: ${shellCmd}`);
+  const result = await sandbox.commands.run(shellCmd, { cwd: '/workspace' });
+  if (result.error) {
+    console.error(`[Sandbox] Error: ${String(result.error)}`);
+    throw result.error;
+  }
 }
 
 /**
- * Write a UTF-8 file into /workspace inside the container via stdin → tee.
+ * Write a UTF-8 file into /workspace inside the sandbox.
  * Automatically creates parent directories as needed.
  */
 async function writeWorkspaceFile(
-  container: Docker.Container,
+  sandbox: Sandbox,
   relativePath: string,
   content: string
 ): Promise<void> {
   const fullPath = `/workspace/${relativePath}`;
   const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
 
-  // Ensure parent directory exists (no-op if it already does)
   if (dir && dir !== '/workspace' && dir !== '/') {
-    await execShell(container, `mkdir -p "${dir}"`);
+    await execShell(sandbox, `mkdir -p "${dir}"`);
   }
 
-  const exec = await container.exec({
-    Cmd: ['tee', fullPath],
-    AttachStdin: true,
-    AttachStdout: true,
-    AttachStderr: true,
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    exec.start({ hijack: true, stdin: true }, (err: Error | null, stream: any) => {
-      if (err) return reject(err);
-      stream.write(Buffer.from(content, 'utf8'));
-      stream.end();
-      stream.on('finish', resolve);
-      stream.on('error', reject);
-    });
-  });
+  await sandbox.files.write(fullPath, content);
 }
 
 // ─── Template Content Strings ─────────────────────────────────────────────────
-// Defined as module-level constants so they don't pollute the scaffold function.
 
 const PYTHON_FASTAPI_MAIN = `from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -99,7 +72,7 @@ httpx>=0.26.0
 
 const PYTHON_FASTAPI_README = `# FastAPI Sandbox
 
-Your isolated Python 3.11 + FastAPI environment is ready.
+Your isolated Python environment is ready.
 
 ## Run the server
 
@@ -108,12 +81,6 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 \`\`\`
 
 Interactive API docs: http://localhost:8000/docs
-
-## Install more packages
-
-\`\`\`bash
-pip install sqlalchemy pydantic-settings
-\`\`\`
 `;
 
 const PYTHON_BLANK_MAIN = `# Welcome to your Python Sandbox on SynQ! 🐍
@@ -136,16 +103,12 @@ if __name__ == "__main__":
 
 const PYTHON_BLANK_README = `# Python Blank Sandbox
 
-Your isolated Python 3.11 environment is ready.
+Your isolated Python environment is ready.
 
 ## Getting Started
 
 \`\`\`bash
-# Run the main file
 python3 main.py
-
-# Install packages
-pip install requests numpy pandas
 \`\`\`
 `;
 
@@ -174,27 +137,19 @@ const NODE_BLANK_PACKAGE = `{
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js"
-  },
-  "keywords": [],
-  "license": "MIT"
+  }
 }
 `;
 
 const NODE_BLANK_README = `# Node.js Blank Sandbox
 
-Your isolated Node.js 20 environment is ready.
+Your isolated Node.js environment is ready.
 
 ## Getting Started
 
 \`\`\`bash
 # Run the server
 node index.js
-
-# Watch mode (auto-restart on changes)
-node --watch index.js
-
-# Install packages
-npm install express axios
 \`\`\`
 `;
 
@@ -220,19 +175,12 @@ func main() {
 
 const GO_README = `# Go Sandbox
 
-Your isolated Go 1.22 environment is ready.
+Your isolated Go environment is ready.
 
 ## Getting Started
 
 \`\`\`bash
-# Run the server
 go run main.go
-
-# Build a binary
-go build -o app .
-
-# Install packages
-go get github.com/gin-gonic/gin
 \`\`\`
 `;
 
@@ -253,12 +201,6 @@ const CPP_MAIN = `#include <iostream>
 
 int main() {
     std::cout << "Hello from SynQ C++ Sandbox! 🚀" << std::endl;
-
-    std::vector<std::string> languages = {"C++", "Rust", "Go"};
-    for (const auto& lang : languages) {
-        std::cout << "  → " << lang << std::endl;
-    }
-
     return 0;
 }
 `;
@@ -282,7 +224,6 @@ const C_MAIN = `#include <stdio.h>
 
 int main(void) {
     printf("Hello from SynQ C Sandbox!\\n");
-    printf("GCC is ready. Start coding!\\n");
     return EXIT_SUCCESS;
 }
 `;
@@ -296,13 +237,13 @@ TARGET = app
 all: $(TARGET)
 
 $(TARGET): main.c
-\t$(CC) $(CFLAGS) -o $(TARGET) main.c
+	$(CC) $(CFLAGS) -o $(TARGET) main.c
 
 run: $(TARGET)
-\t./$(TARGET)
+	./$(TARGET)
 
 clean:
-\trm -f $(TARGET)
+	rm -f $(TARGET)
 `;
 
 const C_README = `# C Sandbox
@@ -312,14 +253,7 @@ Your isolated C17 + GCC environment is ready.
 ## Build & Run
 
 \`\`\`bash
-make
-./app
-
-# Or in one step:
 make run
-
-# Clean build artifacts:
-make clean
 \`\`\`
 `;
 
@@ -330,41 +264,27 @@ Your isolated Rust + Cargo environment is ready.
 ## Getting Started
 
 \`\`\`bash
-# Run the project
 cargo run
-
-# Build a release binary
-cargo build --release
-
-# Add a dependency
-cargo add serde tokio
 \`\`\`
 `;
 
 // ─── Per-Template Scaffold Logic ──────────────────────────────────────────────
 
-/**
- * Runs the correct CLI commands and writes starter files for each template.
- * After this runs, the user's /workspace is immediately usable:
- *  - Packages are installed
- *  - Starter files are visible in the IDE file tree
- *  - `npm run dev` / `cargo run` / `go run main.go` etc. just works
- */
 async function scaffoldTemplate(
-  container: Docker.Container,
+  sandbox: Sandbox,
   templateId: FrameworkTemplate,
-  _projectId: string,
-  isAlpine: boolean
+  _projectId: string
 ): Promise<void> {
 
-  switch (templateId) {
+  // E2B base images use Ubuntu/Debian so we use apt-get.
+  // We first ensure /workspace exists.
+  await execShell(sandbox, 'mkdir -p /workspace');
 
-    // ── Web Frameworks ──────────────────────────────────────────────────────
+  switch (templateId) {
     case 'NEXTJS_TAILWIND': {
-      console.log('[Scaffolder] → Next.js + Tailwind (installs ~300MB — may take 2–3 mins)…');
-      const gitInstall = isAlpine ? 'apk add --no-cache git' : 'apt-get install -y -qq git';
-      await execShell(container,
-        `${gitInstall} && ` +
+      console.log('[Scaffolder] → Next.js + Tailwind…');
+      await execShell(sandbox,
+        `sudo apt-get update -qq && sudo apt-get install -y -qq git && ` +
         `npx --yes create-next-app@latest . ` +
         `--typescript --tailwind --eslint --app --no-src-dir --import-alias "@/*" --use-npm`
       );
@@ -373,9 +293,7 @@ async function scaffoldTemplate(
 
     case 'VANILLA_VITE': {
       console.log('[Scaffolder] → Vite + React + TypeScript…');
-      // Scaffold into a temp dir to avoid "directory not empty" issues,
-      // then move everything to /workspace and install packages.
-      await execShell(container,
+      await execShell(sandbox,
         'npm create vite@latest _synq_tmp -- --template react-ts && ' +
         'cp -a _synq_tmp/. . && ' +
         'rm -rf _synq_tmp && ' +
@@ -384,68 +302,63 @@ async function scaffoldTemplate(
       break;
     }
 
-    // ── Python ──────────────────────────────────────────────────────────────
     case 'PYTHON_FASTAPI': {
       console.log('[Scaffolder] → Python FastAPI + Uvicorn…');
-      await execShell(container, 'pip install fastapi "uvicorn[standard]" httpx --quiet');
-      await writeWorkspaceFile(container, 'main.py', PYTHON_FASTAPI_MAIN);
-      await writeWorkspaceFile(container, 'requirements.txt', PYTHON_FASTAPI_REQUIREMENTS);
-      await writeWorkspaceFile(container, 'README.md', PYTHON_FASTAPI_README);
+      await execShell(sandbox, 'pip install fastapi "uvicorn[standard]" httpx --quiet');
+      await writeWorkspaceFile(sandbox, 'main.py', PYTHON_FASTAPI_MAIN);
+      await writeWorkspaceFile(sandbox, 'requirements.txt', PYTHON_FASTAPI_REQUIREMENTS);
+      await writeWorkspaceFile(sandbox, 'README.md', PYTHON_FASTAPI_README);
       break;
     }
 
     case 'PYTHON_BLANK': {
       console.log('[Scaffolder] → Python Blank…');
-      await writeWorkspaceFile(container, 'main.py', PYTHON_BLANK_MAIN);
-      await writeWorkspaceFile(container, 'README.md', PYTHON_BLANK_README);
+      await writeWorkspaceFile(sandbox, 'main.py', PYTHON_BLANK_MAIN);
+      await writeWorkspaceFile(sandbox, 'README.md', PYTHON_BLANK_README);
       break;
     }
 
-    // ── Systems Languages ───────────────────────────────────────────────────
     case 'RUST_CARGO': {
       console.log('[Scaffolder] → Rust + Cargo…');
-      // cargo is pre-installed in the rust:1.78-alpine image
-      await execShell(container, 'cargo init .');
-      await writeWorkspaceFile(container, 'README.md', RUST_README);
+      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq cargo && cargo init .');
+      await writeWorkspaceFile(sandbox, 'README.md', RUST_README);
       break;
     }
 
     case 'GO_MODULE': {
       console.log('[Scaffolder] → Go Module…');
-      await execShell(container, 'go mod init synq-sandbox');
-      await writeWorkspaceFile(container, 'main.go', GO_MAIN);
-      await writeWorkspaceFile(container, 'README.md', GO_README);
+      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq golang && go mod init synq-sandbox');
+      await writeWorkspaceFile(sandbox, 'main.go', GO_MAIN);
+      await writeWorkspaceFile(sandbox, 'README.md', GO_README);
       break;
     }
 
     case 'CPP_CMAKE': {
       console.log('[Scaffolder] → C++ + CMake…');
-      // gcc:13-bookworm is Debian — uses apt-get. g++ is included; cmake and make are not.
-      await execShell(container,
-        'apt-get update -qq && apt-get install -y -qq cmake make 2>/dev/null; ' +
+      await execShell(sandbox,
+        'sudo apt-get update -qq && sudo apt-get install -y -qq cmake make g++ 2>/dev/null; ' +
         'mkdir -p /workspace/src /workspace/build'
       );
-      await writeWorkspaceFile(container, 'CMakeLists.txt', CPP_CMAKE_LISTS);
-      await writeWorkspaceFile(container, 'src/main.cpp', CPP_MAIN);
-      await writeWorkspaceFile(container, 'README.md', CPP_README);
+      await writeWorkspaceFile(sandbox, 'CMakeLists.txt', CPP_CMAKE_LISTS);
+      await writeWorkspaceFile(sandbox, 'src/main.cpp', CPP_MAIN);
+      await writeWorkspaceFile(sandbox, 'README.md', CPP_README);
       break;
     }
 
     case 'C_MAKE': {
       console.log('[Scaffolder] → C + Makefile…');
-      // gcc:13-bookworm has gcc; install make explicitly
-      await execShell(container, 'apt-get update -qq && apt-get install -y -qq make 2>/dev/null');
-      await writeWorkspaceFile(container, 'main.c', C_MAIN);
-      await writeWorkspaceFile(container, 'Makefile', C_MAKEFILE);
-      await writeWorkspaceFile(container, 'README.md', C_README);
+      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq make gcc 2>/dev/null');
+      await writeWorkspaceFile(sandbox, 'main.c', C_MAIN);
+      await writeWorkspaceFile(sandbox, 'Makefile', C_MAKEFILE);
+      await writeWorkspaceFile(sandbox, 'README.md', C_README);
       break;
     }
 
     case 'NODE_BLANK': {
       console.log('[Scaffolder] → Node.js Blank…');
-      await writeWorkspaceFile(container, 'index.js', NODE_BLANK_INDEX);
-      await writeWorkspaceFile(container, 'package.json', NODE_BLANK_PACKAGE);
-      await writeWorkspaceFile(container, 'README.md', NODE_BLANK_README);
+      await writeWorkspaceFile(sandbox, 'index.js', NODE_BLANK_INDEX);
+      await writeWorkspaceFile(sandbox, 'package.json', NODE_BLANK_PACKAGE);
+      await writeWorkspaceFile(sandbox, 'README.md', NODE_BLANK_README);
       break;
     }
   }
@@ -455,70 +368,18 @@ async function scaffoldTemplate(
 
 export class ContainerService {
   /**
-   * Spawns a Docker container, mounts a persistent volume, and scaffolds the
-   * chosen framework template with all packages installed and starter files written.
+   * Spawns an E2B Sandbox, and scaffolds the chosen framework template.
    */
   static async createProjectContainer(
     templateId: FrameworkTemplate,
     projectId: string
   ): Promise<ContainerConfig> {
 
-    const imageMap: Record<FrameworkTemplate, string> = {
-      NEXTJS_TAILWIND: 'node:20-alpine',
-      PYTHON_FASTAPI:  'python:3.11-alpine',
-      VANILLA_VITE:    'node:20-alpine',
-      CPP_CMAKE:       'gcc:13-bookworm',
-      RUST_CARGO:      'rust:1.78-alpine',
-      GO_MODULE:       'golang:1.22-alpine',
-      C_MAKE:          'gcc:13-bookworm',
-      NODE_BLANK:      'node:20-alpine',
-      PYTHON_BLANK:    'python:3.11-alpine',
-    };
+    console.log(`[Scaffolder] Creating E2B Sandbox for project ${projectId}…`);
 
-    const image = imageMap[templateId] ?? 'node:20-alpine';
-    const isAlpine = image.includes('alpine');
-
-    // Apple Silicon M1/M2 compatibility
-    const platform = process.arch === 'arm64' ? 'linux/arm64' : 'linux/amd64';
-
-    // Bind-mount a local host directory — files persist across container restarts
-    const hostVolumePath = path.resolve(`/tmp/hackathon-accelerator/${projectId}`);
-
-    console.log(`[Scaffolder] Pulling ${image} for project ${projectId}…`);
-    await new Promise<void>((resolve, reject) => {
-      docker.pull(image, { platform }, (err: Error | null, stream: NodeJS.ReadableStream | undefined) => {
-        if (err) return reject(err);
-        if (!stream) return reject(new Error('No stream returned from docker.pull'));
-        docker.modem.followProgress(stream, (err: Error | null) => {
-          if (err) return reject(err);
-          resolve();
-        });
-      });
-    });
-
-    console.log(`[Scaffolder] Creating container…`);
-
-    // Pick a random ephemeral host port (30000–39999) for the container's app
-    const hostPort = Math.floor(Math.random() * 10000) + 30000;
-
-    const container = await docker.createContainer({
-      Image: image,
-      Cmd: ['tail', '-f', '/dev/null'],
-      name: `hackathon-project-${projectId}`,
-      WorkingDir: '/workspace',
-      ExposedPorts: { '3000/tcp': {} },
-      HostConfig: {
-        AutoRemove: true,
-        Binds: [`${hostVolumePath}:/workspace`],
-        PortBindings: {
-          '3000/tcp': [{ HostIp: '0.0.0.0', HostPort: String(hostPort) }],
-        },
-      },
-      platform,
-    }) as Docker.Container;
-
-    await container.start();
-    console.log(`[Scaffolder] Container ${container.id} started.`);
+    const sandbox = await Sandbox.create({ metadata: { projectId } });
+    
+    console.log(`[Scaffolder] Sandbox ${sandbox.sandboxId} started.`);
 
     // Check if a backup already exists in Supabase Storage (resumed project)
     const { data: backupCheck } = await supabase.storage
@@ -527,22 +388,17 @@ export class ContainerService {
 
     if (backupCheck && backupCheck.length > 0) {
       console.log(`[Scaffolder] Found existing backup for ${projectId}. Restoring from Supabase…`);
-      await ContainerService.restoreWorkspace(projectId, container);
+      await ContainerService.restoreWorkspace(projectId, sandbox);
     } else {
       console.log(`[Scaffolder] New project — scaffolding ${templateId}…`);
-      await scaffoldTemplate(container, templateId, projectId, isAlpine);
+      await scaffoldTemplate(sandbox, templateId, projectId);
     }
 
     // Mark project as active in DB
     await supabase.from('projects').update({ status: 'active' }).eq('id', projectId);
 
-    // Build the public preview URL:
-    // - In production: derive the host from NEXT_PUBLIC_API_URL (e.g. https://synq.example.com → synq.example.com:hostPort)
-    // - Locally: just localhost:hostPort
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const serverHost = new URL(apiBase).hostname;
-    const protocol = new URL(apiBase).protocol; // 'http:' or 'https:'
-    const previewUrl = `${protocol}//${serverHost}:${hostPort}`;
+    // E2B Preview URL - usually on port 3000 for web templates
+    const previewUrl = `https://${sandbox.getHost(3000)}`;
 
     // Store previewUrl on the project record so any collaborator can load it
     await supabase
@@ -552,25 +408,25 @@ export class ContainerService {
 
     return {
       projectId,
-      containerId: container.id,
-      port: hostPort,
+      containerId: sandbox.sandboxId,
+      port: 3000,
       previewUrl,
       status: 'running',
-      platform,
-      workspacePath: hostVolumePath,
+      platform: 'linux/amd64',
+      workspacePath: '/workspace',
     };
   }
 
-  static async stopContainer(containerId: string): Promise<void> {
-    const container = docker.getContainer(containerId);
-    await container.stop();
+  static async stopContainer(sandboxId: string): Promise<void> {
+    const sandbox = await Sandbox.connect(sandboxId);
+    await sandbox.kill();
   }
 
   /**
    * Downloads a project's tarball from Supabase Storage and extracts it
-   * into the running Docker container via dockerode's putArchive.
+   * into the running E2B sandbox.
    */
-  static async restoreWorkspace(projectId: string, container: Docker.Container): Promise<void> {
+  static async restoreWorkspace(projectId: string, sandbox: Sandbox): Promise<void> {
     try {
       const backupPath = `${projectId}/backup.tar`;
       const { data, error } = await supabase.storage
@@ -584,10 +440,15 @@ export class ContainerService {
       const arrayBuffer = await data.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
 
-      // putArchive extracts the tar into the container.
-      // Since getArchive packs the "workspace" folder inside the tar,
-      // extracting to "/" unpacks directly into /workspace.
-      await container.putArchive(buffer, { path: '/' });
+      // Write tarball to a temporary path
+      await sandbox.files.write('/tmp/backup.tar', arrayBuffer as any);
+      
+      // Extract into root (tar was created with /workspace path inside it)
+      await sandbox.commands.run('tar -xf /tmp/backup.tar -C /');
+      
+      // Clean up tarball
+      await sandbox.commands.run('rm /tmp/backup.tar');
+
       console.log(`[Scaffolder] Successfully restored workspace from Supabase for ${projectId}`);
     } catch (err) {
       console.error(`[Scaffolder] Restoration failed for ${projectId}:`, err);

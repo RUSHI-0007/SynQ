@@ -1,45 +1,5 @@
-import Docker from 'dockerode';
-import { PassThrough } from 'stream';
 import { FileNode } from '@hackathon/shared-types';
-
-const docker = new Docker();
-
-// ─── Internal Helper: demux Docker's multiplexed stdout/stderr stream ──────
-function execInContainer(
-  container: Docker.Container,
-  cmd: string[]
-): Promise<{ stdout: string; stderr: string }> {
-  return new Promise(async (resolve, reject) => {
-    try {
-      const exec = await container.exec({
-        Cmd: cmd,
-        AttachStdout: true,
-        AttachStderr: true,
-      });
-
-      // hijack: true is required for demuxStream to work correctly
-      const stream = await exec.start({ Detach: false, hijack: true });
-
-      const stdoutPT = new PassThrough();
-      const stderrPT = new PassThrough();
-
-      let stdout = '';
-      let stderr = '';
-
-      stdoutPT.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
-      stderrPT.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-
-      // Docker multiplexes stdout/stderr into a single stream.
-      // modem.demuxStream correctly splits them using the 8-byte frame headers.
-      docker.modem.demuxStream(stream, stdoutPT, stderrPT);
-
-      stream.on('end', () => resolve({ stdout, stderr }));
-      stream.on('error', reject);
-    } catch (err) {
-      reject(err);
-    }
-  });
-}
+import { Sandbox } from 'e2b';
 
 // ─── Internal Helper: parse flat `find` output into nested FileNode tree ───
 function parseFindOutput(raw: string): FileNode[] {
@@ -103,25 +63,14 @@ function parseFindOutput(raw: string): FileNode[] {
 
 // ─── Public Service ────────────────────────────────────────────────────────
 export class FsService {
-  /**
-   * Resolves the running Docker container for a project by its well-known name.
-   * Throws a descriptive error if the container isn't running.
-   */
-  static async getContainer(projectId: string): Promise<Docker.Container> {
-    const name = `hackathon-project-${projectId}`;
-    try {
-      const container = docker.getContainer(name);
-      const info = await container.inspect();
-      if (!info.State.Running) {
-        throw new Error(`Container ${name} exists but is not running.`);
-      }
-      return container;
-    } catch (err: any) {
-      if (err.statusCode === 404 || err.message?.includes('No such container')) {
-        throw new Error(`No running container found for project ${projectId}. Has the sandbox been started?`);
-      }
-      throw err;
+  private static async getSandbox(projectId: string): Promise<Sandbox> {
+    const sandboxes: any = await Sandbox.list();
+    const items: any[] = sandboxes.items ? sandboxes.items : sandboxes;
+    const info = items.find((s: any) => s.metadata?.projectId === projectId);
+    if (!info) {
+      throw new Error(`Sandbox for project ${projectId} is not running.`);
     }
+    return Sandbox.connect(info.sandboxId);
   }
 
   /**
@@ -129,8 +78,6 @@ export class FsService {
    * Excludes node_modules, .git, .next, __pycache__, and .venv.
    */
   static async getTree(projectId: string): Promise<FileNode[]> {
-    const container = await FsService.getContainer(projectId);
-
     const excludes = [
       '*/node_modules/*',
       '*/.git/*',
@@ -140,10 +87,11 @@ export class FsService {
       '*/dist/*',
     ];
 
-    const pruneArgs = excludes.flatMap(p => ['-not', '-path', p]);
-    const cmd = ['find', '/workspace', ...pruneArgs, '-print'];
+    const pruneArgs = excludes.flatMap(p => ['-not', '-path', p]).join(' ');
+    const cmd = `find /workspace ${pruneArgs} -print`;
 
-    const { stdout, stderr } = await execInContainer(container, cmd);
+    const sandbox = await this.getSandbox(projectId);
+    const { stdout, stderr } = await sandbox.commands.run(cmd);
 
     if (stderr && !stderr.includes('Permission denied')) {
       console.warn('[FsService] find stderr:', stderr);
@@ -157,33 +105,20 @@ export class FsService {
    * The filePath should be relative to /workspace (e.g., "src/app/page.tsx").
    */
   static async readFile(projectId: string, filePath: string): Promise<string> {
-    const container = await FsService.getContainer(projectId);
-
     // Prevent path traversal
     const safePath = filePath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absolutePath = `./${safePath}`;
-
-    const { stdout, stderr } = await execInContainer(container, ['cat', absolutePath]);
-
-    if (stderr?.trim()) {
-      throw new Error(`Failed to read file: ${stderr.trim()}`);
-    }
-
-    return stdout;
+    const absolutePath = `/workspace/${safePath}`;
+    
+    const sandbox = await this.getSandbox(projectId);
+    return await sandbox.files.read(absolutePath);
   }
 
-  /**
-   * Returns a flat sorted array of relative file paths inside /workspace,
-   * excluding node_modules, .git, .next, dist, __pycache__, .venv, and hidden files.
-   */
   /**
    * Returns a flat sorted array of relative file paths inside /workspace.
    */
   static async getFlatPaths(projectId: string): Promise<string[]> {
-    const container = await FsService.getContainer(projectId);
-
-    const { stdout } = await execInContainer(container, [
-      'sh', '-c',
+    const sandbox = await this.getSandbox(projectId);
+    const { stdout } = await sandbox.commands.run(
       'find . -type f ' +
       '-not -path "*/node_modules/*" ' +
       '-not -path "*/.git/*" ' +
@@ -193,7 +128,8 @@ export class FsService {
       '-not -path "*/.venv/*" ' +
       '-not -path "*/\\.*" ' +
       '| sed "s|^./||" | sort',
-    ]);
+      { cwd: '/workspace' }
+    );
 
     return stdout
       .split('\n')
@@ -203,80 +139,48 @@ export class FsService {
 
   /**
    * Creates a new empty file at the given relative path inside /workspace.
-   * Automatically creates parent directories as needed.
-   */
-  /**
-   * Creates a new empty file at the given relative path inside /workspace.
    */
   static async createFile(projectId: string, filePath: string): Promise<void> {
-    const container = await FsService.getContainer(projectId);
     const safePath = filePath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absolutePath = `./${safePath}`;
-    const { stderr } = await execInContainer(container, [
-      'sh', '-c',
-      `mkdir -p "$(dirname "${absolutePath}")" && touch "${absolutePath}"`,
-    ]);
-    if (stderr?.trim()) {
-      throw new Error(`Failed to create file: ${stderr.trim()}`);
+    const absolutePath = `/workspace/${safePath}`;
+    const sandbox = await this.getSandbox(projectId);
+    const { stderr, error } = await sandbox.commands.run(`mkdir -p "$(dirname "${absolutePath}")" && touch "${absolutePath}"`);
+    if (error || stderr?.trim()) {
+      throw new Error(`Failed to create file: ${error ? String(error) : stderr?.trim()}`);
     }
   }
 
   /**
-   * Writes content to a file inside the container via stdin → tee.
-   * This avoids ALL shell quoting and escaping nightmares with special chars in code.
-   * The content is streamed as raw bytes directly into the container process.
+   * Writes content to a file inside the container.
    */
   static async writeFile(projectId: string, filePath: string, content: string): Promise<void> {
-    const container = await FsService.getContainer(projectId);
-
     const safePath = filePath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absolutePath = `./${safePath}`;
+    const absolutePath = `/workspace/${safePath}`;
+    const sandbox = await this.getSandbox(projectId);
 
     // Ensure parent directories exist first
-    await execInContainer(container, [
-      'sh', '-c', `mkdir -p "$(dirname "${absolutePath}")"`,
-    ]);
+    await sandbox.commands.run(`mkdir -p "$(dirname "${absolutePath}")"`);
 
-    const exec = await container.exec({
-      Cmd: ['tee', absolutePath],
-      AttachStdin: true,
-      AttachStdout: true,
-      AttachStderr: true,
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      exec.start({ hijack: true, stdin: true }, (err: Error | null, stream: any) => {
-        if (err) return reject(err);
-
-        // Write content as UTF-8 bytes and close stdin
-        stream.write(Buffer.from(content, 'utf8'));
-        stream.end();
-
-        stream.on('finish', resolve);
-        stream.on('error', reject);
-      });
-    });
+    await sandbox.files.write(absolutePath, content);
   }
 
   /**
    * Deletes a file or directory inside the container via `rm -rf`.
    */
   static async deleteFile(projectId: string, filePath: string): Promise<void> {
-    const container = await FsService.getContainer(projectId);
     const safePath = filePath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absolutePath = `./${safePath}`;
+    const absolutePath = `/workspace/${safePath}`;
 
     // Protect against deleting the root workspace
-    if (absolutePath === './' || absolutePath === '.') {
+    if (absolutePath === '/workspace/' || absolutePath === '/workspace') {
       throw new Error('Cannot delete the root workspace folder.');
     }
 
-    const { stderr } = await execInContainer(container, [
-      'sh', '-c', `rm -rf "${absolutePath}"`,
-    ]);
+    const sandbox = await this.getSandbox(projectId);
+    const { stderr, error } = await sandbox.commands.run(`rm -rf "${absolutePath}"`);
 
-    if (stderr?.trim()) {
-      throw new Error(`Failed to delete file: ${stderr.trim()}`);
+    if (error || stderr?.trim()) {
+      throw new Error(`Failed to delete file: ${error ? String(error) : stderr?.trim()}`);
     }
   }
 
@@ -284,29 +188,25 @@ export class FsService {
    * Renames a file or directory inside the container via `mv`.
    */
   static async renameFile(projectId: string, oldPath: string, newPath: string): Promise<void> {
-    const container = await FsService.getContainer(projectId);
-    
     const safeOldPath = oldPath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absoluteOldPath = `./${safeOldPath}`;
+    const absoluteOldPath = `/workspace/${safeOldPath}`;
     
     const safeNewPath = newPath.replace(/\.\.\//g, '').replace(/^\/+/, '');
-    const absoluteNewPath = `./${safeNewPath}`;
+    const absoluteNewPath = `/workspace/${safeNewPath}`;
 
-    if (absoluteOldPath === './' || absoluteOldPath === '.') {
+    if (absoluteOldPath === '/workspace/' || absoluteOldPath === '/workspace') {
       throw new Error('Cannot rename the root workspace folder.');
     }
 
+    const sandbox = await this.getSandbox(projectId);
+    
     // Ensure the parent directory of the new path exists
-    await execInContainer(container, [
-      'sh', '-c', `mkdir -p "$(dirname "${absoluteNewPath}")"`,
-    ]);
+    await sandbox.commands.run(`mkdir -p "$(dirname "${absoluteNewPath}")"`);
 
-    const { stderr } = await execInContainer(container, [
-      'sh', '-c', `mv "${absoluteOldPath}" "${absoluteNewPath}"`,
-    ]);
+    const { stderr, error } = await sandbox.commands.run(`mv "${absoluteOldPath}" "${absoluteNewPath}"`);
 
-    if (stderr?.trim()) {
-      throw new Error(`Failed to rename file: ${stderr.trim()}`);
+    if (error || stderr?.trim()) {
+      throw new Error(`Failed to rename file: ${error ? String(error) : stderr?.trim()}`);
     }
   }
 }

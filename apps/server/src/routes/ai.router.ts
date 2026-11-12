@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { GoogleGenerativeAI, FunctionCallingMode } from '@google/generative-ai';
+import { GoogleGenerativeAI, FunctionCallingMode, SchemaType } from '@google/generative-ai';
 import { FsService } from '../services/fs.service';
 
 const router = Router();
@@ -56,14 +56,14 @@ INSTRUCTIONS:
             name: 'write_file',
             description: "Overwrite a file in the workspace with new content. Use this to explicitly fulfill the user's coding requests.",
             parameters: {
-              type: 'OBJECT' as const,
+              type: SchemaType.OBJECT,
               properties: {
                 file_path: {
-                  type: 'STRING' as const,
+                  type: SchemaType.STRING,
                   description: 'Relative path to the file (e.g. src/App.tsx)',
                 },
                 content: {
-                  type: 'STRING' as const,
+                  type: SchemaType.STRING,
                   description: 'The complete new file content',
                 },
               },
@@ -77,7 +77,7 @@ INSTRUCTIONS:
     const model = genAI.getGenerativeModel({
       model: 'gemini-2.0-flash',
       systemInstruction,
-      tools,
+      tools: tools as any,
       toolConfig: { functionCallingConfig: { mode: FunctionCallingMode.AUTO } },
     });
 

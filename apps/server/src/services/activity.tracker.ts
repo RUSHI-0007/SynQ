@@ -1,9 +1,6 @@
 import { ArchiverService } from './archiver.service';
 import { supabase } from '../lib/supabase';
-import { ContainerService } from './container.service';
-import Docker from 'dockerode';
-
-const docker = new Docker();
+import { Sandbox } from 'e2b';
 
 export class ActivityTracker {
   // Map of projectId -> last active timestamp (ms)
@@ -27,11 +24,11 @@ export class ActivityTracker {
     console.log(`[Archiver] Started global Idle Cron Job. Sweeping every 10m.`);
 
     setInterval(async () => {
-      console.log(`[Archiver] Running idle container sweep...`);
+      console.log(`[Archiver] Running idle sandbox sweep...`);
       const now = Date.now();
 
       try {
-        // Query database for all active containers to map projectId -> containerId
+        // Query database for all active projects
         const { data: activeProjects } = await supabase
           .from('projects')
           .select('id')
@@ -40,31 +37,41 @@ export class ActivityTracker {
         if (!activeProjects || activeProjects.length === 0) return;
 
         // Ensure every active DB project has a timestamp 
-        // (if it just booted but no one typed, track it from NOW)
         for (const proj of activeProjects) {
           if (!this.lastActivity.has(proj.id)) {
              this.lastActivity.set(proj.id, now);
           }
         }
 
+        // Fetch all running sandboxes once per sweep to avoid rate limits
+        let runningSandboxes;
+        try {
+          runningSandboxes = await Sandbox.list();
+        } catch (err) {
+          console.warn(`[Archiver] Failed to list E2B sandboxes:`, err);
+          return;
+        }
+
         // Check for stale projects
         for (const [projectId, lastActiveTime] of this.lastActivity.entries()) {
           if (now - lastActiveTime > IDLE_TIMEOUT_MS) {
             
-            // Find container ID
+            // Find sandbox ID
             try {
-              const containers = await docker.listContainers({
-                filters: { name: [`hackathon-project-${projectId}`] }
-              });
+              const items: any[] = (runningSandboxes as any).items ? (runningSandboxes as any).items : runningSandboxes;
+              const sandboxInfo = items.find((s: any) => s.metadata?.projectId === projectId);
               
-              if (containers.length > 0 && containers[0]?.Id) {
-                const containerId = containers[0].Id;
+              if (sandboxInfo) {
                 console.log(`[Archiver] Project ${projectId} has been idle for 30m. Archiving...`);
                 // Auto-archive
-                await ArchiverService.backupAndKillContainer(projectId, containerId);
+                await ArchiverService.backupAndKillContainer(projectId, sandboxInfo.sandboxId);
+              } else {
+                // If it's active in DB but no sandbox exists, maybe it was killed externally. 
+                // We should clean it up from DB too.
+                await supabase.from('projects').update({ status: 'sleeping' }).eq('id', projectId);
               }
-            } catch (dockerErr) {
-               console.warn(`[Archiver] Docker list error for ${projectId}:`, dockerErr);
+            } catch (err) {
+               console.warn(`[Archiver] Error checking sandbox for ${projectId}:`, err);
             }
 
             // Clean up the tracker map

@@ -1,22 +1,9 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import http from 'http';
 import { parse } from 'url';
-import Docker from 'dockerode';
-import { Duplex } from 'stream';
+import { Sandbox } from 'e2b';
 import { ActivityTracker } from '../services/activity.tracker';
 
-const docker = new Docker();
-
-/**
- * Sets up a WebSocket server that streams an interactive Docker TTY shell.
- *
- * Route: ws://localhost:4000/api/terminal/:projectId
- *
- * Protocol:
- *  - Client → Server: raw keystrokes (string/Buffer) piped into Docker stdin
- *  - Server → Client: Docker stdout/stderr bytes piped back as binary frames
- *  - Client may send JSON { type: 'resize', cols: N, rows: N } for PTY resize
- */
 export function setupTerminalWebSocketServer(server: http.Server): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true });
 
@@ -39,71 +26,51 @@ export function setupTerminalWebSocketServer(server: http.Server): WebSocketServ
   });
 
   wss.on('connection', async (ws: WebSocket, _req: http.IncomingMessage, projectId: string) => {
-    const containerName = `hackathon-project-${projectId}`;
-    let execStream: Duplex | null = null;
+    let sandbox: Sandbox | null = null;
+    let ptyHandle: any = null;
 
-    const cleanup = () => {
-      if (execStream) {
-        execStream.destroy();
-        execStream = null;
+    const cleanup = async () => {
+      if (ptyHandle && sandbox) {
+        try {
+          await sandbox.pty.kill(ptyHandle.pid);
+        } catch (e) {
+          // ignore
+        }
       }
+      ptyHandle = null;
     };
 
     try {
-      // ── Validate container is running ──────────────────────────────
-      const container = docker.getContainer(containerName);
-      const info = await container.inspect();
+      // ── Find E2B Sandbox for this project ────────────────────────
+      const sandboxes = await Sandbox.list();
+      const items: any[] = (sandboxes as any).items ? (sandboxes as any).items : sandboxes;
+      const sandboxInfo = items.find((s: any) => s.metadata?.projectId === projectId);
 
-      if (!info.State.Running) {
-        ws.send('\r\n\x1b[31m[Terminal] Container is not running.\x1b[0m\r\n');
-        ws.close(1011, 'Container not running');
+      if (!sandboxInfo) {
+        ws.send('\r\n\x1b[31m[Terminal] Sandbox is not running.\x1b[0m\r\n');
+        ws.close(1011, 'Sandbox not running');
         return;
       }
 
-      // ── Create interactive TTY exec ────────────────────────────────
-      // TTY: true is the key flag — it enables a real pseudo-terminal
-      // so xterm.js receives proper ANSI escape codes for colours, cursor etc.
-      const shell = info.Platform === 'linux' ? '/bin/sh' : '/bin/sh';
-      const exec = await container.exec({
-        Cmd: [shell],
-        AttachStdin: true,
-        AttachStdout: true,
-        AttachStderr: true,
-        Tty: true,               // ← MUST be true for xterm.js to work
-        Env: ['TERM=xterm-256color'],
+      sandbox = await Sandbox.connect(sandboxInfo.sandboxId);
+
+      ws.send('\r\n\x1b[32m[Terminal] Connected to E2B sandbox shell.\x1b[0m\r\n');
+
+      // ── Create interactive PTY ────────────────────────────────────
+      ptyHandle = await sandbox.pty.create({
+        cols: 80,
+        rows: 24,
+        cwd: '/workspace',
+        onData: (data: Uint8Array) => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(Buffer.from(data));
+          }
+        },
       });
 
-      // hijack: true gets us the raw TCP socket (no multiplexing when Tty:true)
-      const stream = await exec.start({ hijack: true, stdin: true, Detach: false }) as unknown as Duplex;
-      execStream = stream;
-
-      ws.send('\r\n\x1b[32m[Terminal] Connected to container shell.\x1b[0m\r\n');
-
-      // ── Docker → WebSocket ─────────────────────────────────────────
-      stream.on('data', (chunk: Buffer) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(chunk);
-        }
-      });
-
-      stream.on('end', () => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send('\r\n\x1b[33m[Terminal] Shell session ended.\x1b[0m\r\n');
-          ws.close(1000, 'Shell exited');
-        }
-      });
-
-      stream.on('error', (err: Error) => {
-        console.error('[Terminal] Stream error:', err.message);
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(`\r\n\x1b[31m[Error] ${err.message}\x1b[0m\r\n`);
-          ws.close(1011, err.message);
-        }
-      });
-
-      // ── WebSocket → Docker ─────────────────────────────────────────
-      ws.on('message', (data: Buffer | string) => {
-        if (!execStream) return;
+      // ── WebSocket → E2B PTY ──────────────────────────────────────
+      ws.on('message', async (data: Buffer | string) => {
+        if (!sandbox || !ptyHandle) return;
         
         // Track activity to prevent auto-shutdown
         ActivityTracker.markActive(projectId);
@@ -113,9 +80,7 @@ export function setupTerminalWebSocketServer(server: http.Server): WebSocketServ
           try {
             const msg = JSON.parse(data.toString());
             if (msg.type === 'resize' && msg.cols && msg.rows) {
-              exec.resize({ h: msg.rows, w: msg.cols }).catch(() => {
-                // Resize can fail transiently — safe to ignore
-              });
+              await sandbox.pty.resize(ptyHandle.pid, { cols: msg.cols, rows: msg.rows }).catch(() => {});
               return;
             }
           } catch {
@@ -123,8 +88,9 @@ export function setupTerminalWebSocketServer(server: http.Server): WebSocketServ
           }
         }
 
-        // Write raw keystroke bytes directly to Docker stdin
-        execStream.write(data);
+        // Send raw keystroke bytes
+        const bytes = typeof data === 'string' ? Buffer.from(data) : data;
+        await sandbox.pty.sendInput(ptyHandle.pid, bytes).catch(() => {});
       });
 
       ws.on('close', () => {
@@ -137,13 +103,10 @@ export function setupTerminalWebSocketServer(server: http.Server): WebSocketServ
       });
 
     } catch (err: any) {
-      const msg = err.statusCode === 404
-        ? `Container '${containerName}' not found. Has the sandbox been started?`
-        : err.message;
-      console.error('[Terminal] Setup error:', msg);
+      console.error('[Terminal] Setup error:', err.message);
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(`\r\n\x1b[31m[Terminal Error] ${msg}\x1b[0m\r\n`);
-        ws.close(1011, msg);
+        ws.send(`\r\n\x1b[31m[Terminal Error] ${err.message}\x1b[0m\r\n`);
+        ws.close(1011, err.message);
       }
     }
   });
