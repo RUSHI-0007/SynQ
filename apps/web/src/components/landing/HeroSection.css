@@ -26,7 +26,7 @@
   transform: translateX(-50%);
   width: 1000px;
   height: 600px;
-  background: radial-gradient(ellipse at bottom, rgba(99, 102, 241, 0.15) 0%, transparent 60%);
+  background: radial-gradient(ellipse at bottom, rgba(255, 255, 255, 0.06) 0%, transparent 60%);
   filter: blur(40px);
 }
 .beam-thin {
@@ -34,30 +34,25 @@
   top: -100px;
   left: 50%;
   transform: translateX(-50%);
-  width: 200px;
+  width: 240px;
   height: 400px;
-  background: radial-gradient(ellipse at bottom, rgba(168, 85, 247, 0.4) 0%, transparent 70%);
-  filter: blur(20px);
+  background: radial-gradient(ellipse at bottom, rgba(255, 255, 255, 0.1) 0%, transparent 70%);
+  filter: blur(24px);
 }
 
-/* Animated gradient text */
+/* Monochrome gradient headline */
 .text-grad {
-  background: linear-gradient(to right, #ffffff, #a5b4fc, #c084fc, #ffffff);
-  background-size: 300% auto;
+  background: linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: shine 6s linear infinite;
-}
-@keyframes shine {
-  to { background-position: 300% center; }
 }
 
 /* Mockup Chrome Frame */
 .mockup-chrome {
-  background: rgba(8, 8, 12, 0.9);
+  background: rgba(12, 12, 14, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 12px;
-  box-shadow: 0 30px 60px -15px rgba(0,0,0,0.8), 0 0 100px 0 rgba(99, 102, 241, 0.15);
+  border-radius: 16px;
+  box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.85);
   overflow: hidden;
   backdrop-filter: blur(20px);
   width: 100%;
@@ -68,7 +63,7 @@
 /* V-Bars Audio Visualizer simulation */
 .vb {
   width: 3px;
-  background: #22c55e;
+  background: #e4e4e7;
   border-radius: 2px;
   animation: v-bounce var(--vd) ease-in-out infinite alternate;
   animation-delay: var(--vdl);
@@ -87,6 +82,6 @@
   margin-left: 2px;
   animation: blink 1s step-end infinite;
 }
-.ci-p { background: #c084fc; box-shadow: 0 0 6px #c084fc; }
-.ci-k { background: #60a5fa; box-shadow: 0 0 6px #60a5fa; }
+.ci-p { background: #ffffff; }
+.ci-k { background: #a1a1aa; }
 @keyframes blink { 50% { opacity: 0; } }

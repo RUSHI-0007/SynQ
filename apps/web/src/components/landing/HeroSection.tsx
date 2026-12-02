@@ -18,12 +18,12 @@ export function HeroSection({ onCtaClick }: { onCtaClick: () => void }) {
         <ContainerScroll
           titleComponent={
             <div className="flex flex-col items-center text-center">
-              <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-indigo-500/20 bg-indigo-500/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-                New · Yjs real-time sync v2.0 now live
+              <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.04] px-4 py-1.5 text-xs font-medium uppercase tracking-wider text-zinc-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                Yjs real-time sync v2.0 now live
               </div>
 
-              <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-[76px] font-bold tracking-tight mb-6 leading-[0.95]">
+              <h1 className="font-display text-4xl sm:text-5xl md:text-6xl lg:text-[76px] font-bold tracking-tight mb-6 leading-[0.95]">
                 The only IDE where<br />
                 <span className="text-grad">your team votes</span><br />
                 <span className="text-white/40">before anything ships.</span>
@@ -65,21 +65,21 @@ export function HeroSection({ onCtaClick }: { onCtaClick: () => void }) {
                 <strong className="text-white hidden sm:block">synq-collab</strong>
                 <span className="text-[#3f3f46]">/</span>
               </div>
-              <div className="ml-4 flex items-center gap-2 rounded bg-indigo-500/10 px-2 py-1 text-indigo-400 shrink-0">
+              <div className="ml-4 flex items-center gap-2 rounded bg-white/10 px-2 py-1 text-zinc-200 shrink-0">
                 ⎇ main
               </div>
-              <div className="ml-4 flex items-center gap-2 rounded bg-green-500/10 px-2 py-1 text-green-400 shrink-0">
-                <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                <span className="hidden sm:inline">node:20-alpine · /app</span>
-                <span className="sm:hidden">docker</span>
+              <div className="ml-4 flex items-center gap-2 rounded bg-white/[0.06] px-2 py-1 text-zinc-300 shrink-0">
+                <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span className="hidden sm:inline">cloud sandbox · /workspace</span>
+                <span className="sm:hidden">sandbox</span>
               </div>
 
               {/* Avatars */}
               <div className="ml-auto flex items-center gap-2 shrink-0">
                 <div className="hidden sm:flex -space-x-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-700 text-[10px] font-bold text-blue-100 ring-2 ring-black">RK</div>
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-purple-700 text-[10px] font-bold text-purple-100 ring-2 ring-black">AM</div>
-                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-pink-700 text-[10px] font-bold text-pink-100 ring-2 ring-black">SK</div>
+                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-700 text-[10px] font-bold text-white ring-2 ring-black">RK</div>
+                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-500 text-[10px] font-bold text-white ring-2 ring-black">AM</div>
+                  <div className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-800 text-[10px] font-bold text-zinc-200 ring-2 ring-black">SK</div>
                 </div>
                 
                 {/* Voice Visualizer */}
@@ -118,92 +118,92 @@ export function HeroSection({ onCtaClick }: { onCtaClick: () => void }) {
 
                 <div className="mt-8 mb-4 text-xs font-semibold tracking-widest text-white/30">ONLINE NOW</div>
                 <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-700 text-[8px] font-bold text-blue-100">RK</div>
-                      <span className="text-white/80">rushi.k</span>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-700 text-[8px] font-bold text-white">RK</div>
+                        <span className="text-white/80">rushi.k</span>
+                      </div>
+                      <div className="w-2 h-2 rounded-full bg-white" />
                     </div>
-                    <div className="w-2 h-2 rounded-full bg-green-500" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-700 text-[8px] font-bold text-purple-100">AM</div>
-                      <span className="text-white/80">ayaan.m</span>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-600 text-[8px] font-bold text-white">AM</div>
+                        <span className="text-white/80">ayaan.m</span>
+                      </div>
+                      <div className="w-2 h-2 rounded-full bg-white" />
                     </div>
-                    <div className="w-2 h-2 rounded-full bg-green-500" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-5 w-5 items-center justify-center rounded-full bg-pink-700 text-[8px] font-bold text-pink-100">SK</div>
-                      <span className="text-white/80">shruti.k</span>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-800 text-[8px] font-bold text-zinc-300">SK</div>
+                        <span className="text-white/80">shruti.k</span>
+                      </div>
+                      <div className="w-2 h-2 rounded-full bg-zinc-500" />
                     </div>
-                    <div className="w-2 h-2 rounded-full bg-yellow-500" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Editor Split */}
-              <div className="flex flex-1 flex-col overflow-hidden min-w-0">
-                <div className="flex flex-1 p-4 md:p-6 font-mono text-xs md:text-sm leading-relaxed overflow-x-auto overflow-y-auto">
-                  <div className="flex flex-col text-white/80">
-                    <div className="text-white/30 mb-2">{'//'} 🔴 rushi.k · 🟣 ayaan.m editing</div>
-                    <div className="whitespace-pre-wrap">
-                      <span className="text-purple-400">import </span>
-                      <span className="text-yellow-200">{'{'} useCollab {'}'} </span>
-                      <span className="text-purple-400">from </span>
-                      <span className="text-green-300">&apos;@synq/yjs&apos;</span>
-                      <span className="ci ci-p inline-block ml-1 h-3 w-1.5 bg-pink-500 align-middle animate-pulse" />
-                    </div>
-                    <div className="h-4" />
-                    <div className="whitespace-pre-wrap">
-                      <span className="text-purple-400">export function </span>
-                      <span className="text-blue-400">App</span>() {'{'}
-                      <span className="ci ci-k inline-block ml-1 h-3 w-1.5 bg-blue-500 align-middle animate-pulse" />
-                    </div>
-                    <div className="pl-4 md:pl-6 whitespace-pre-wrap">
-                      <span className="text-purple-400">const </span>
-                      {'{'} doc, awareness {'}'} = <span className="text-blue-400">useCollab</span>()
-                    </div>
-                    <div className="pl-4 md:pl-6 whitespace-pre-wrap">
-                      <span className="text-purple-400">return </span>
-                      <span className="text-green-300">{'<Editor '}</span>doc={'{'}doc{'}'}<span className="text-green-300">{' />'}</span>
-                    </div>
-                    <div>{'}'}</div>
                   </div>
                 </div>
 
-                {/* Terminal */}
-                <div className="h-32 md:h-48 shrink-0 border-t border-white/[0.06] bg-black/40 flex flex-col font-mono text-[11px] md:text-[13px]">
-                  <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] px-4 text-xs font-semibold tracking-widest text-white/30">
-                    <span>TERMINAL</span>
-                    <span>bash · /app</span>
+                {/* Editor Split */}
+                <div className="flex flex-1 flex-col overflow-hidden min-w-0">
+                  <div className="flex flex-1 p-4 md:p-6 font-mono text-xs md:text-sm leading-relaxed overflow-x-auto overflow-y-auto">
+                    <div className="flex flex-col text-white/80">
+                      <div className="text-white/35 mb-2">{'//'} rushi.k · ayaan.m editing</div>
+                      <div className="whitespace-pre-wrap">
+                        <span className="text-zinc-400">import </span>
+                        <span className="text-white">{'{'} useCollab {'}'} </span>
+                        <span className="text-zinc-400">from </span>
+                        <span className="text-zinc-200">&apos;@synq/yjs&apos;</span>
+                        <span className="ci ci-p inline-block ml-1 h-3 w-1.5 bg-white align-middle animate-pulse" />
+                      </div>
+                      <div className="h-4" />
+                      <div className="whitespace-pre-wrap">
+                        <span className="text-zinc-400">export function </span>
+                        <span className="text-white font-semibold">App</span>() {'{'}
+                        <span className="ci ci-k inline-block ml-1 h-3 w-1.5 bg-zinc-400 align-middle animate-pulse" />
+                      </div>
+                      <div className="pl-4 md:pl-6 whitespace-pre-wrap">
+                        <span className="text-zinc-400">const </span>
+                        {'{'} doc, awareness {'}'} = <span className="text-white">useCollab</span>()
+                      </div>
+                      <div className="pl-4 md:pl-6 whitespace-pre-wrap">
+                        <span className="text-zinc-400">return </span>
+                        <span className="text-zinc-200">{'<Editor '}</span>doc={'{'}doc{'}'}<span className="text-zinc-200">{' />'}</span>
+                      </div>
+                      <div>{'}'}</div>
+                    </div>
                   </div>
-                  <div className="p-4 flex flex-col gap-2 overflow-y-auto">
-                    <div>
-                      <span className="text-green-400">▸ </span>
-                      <span className="text-white">npm run dev</span>
+
+                  {/* Terminal */}
+                  <div className="h-32 md:h-48 shrink-0 border-t border-white/[0.06] bg-black/40 flex flex-col font-mono text-[11px] md:text-[13px]">
+                    <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] px-4 text-xs font-semibold tracking-widest text-white/30">
+                      <span>TERMINAL</span>
+                      <span>bash · /workspace</span>
                     </div>
-                    <div className="text-white/60 whitespace-pre-wrap">
-                      &gt; hackathon@0.1.0 dev<br />
-                      &gt; next dev --port 3000
+                    <div className="p-4 flex flex-col gap-2 overflow-y-auto">
+                      <div>
+                        <span className="text-white">▸ </span>
+                        <span className="text-white">npm run dev</span>
+                      </div>
+                      <div className="text-white/60 whitespace-pre-wrap">
+                        &gt; hackathon@0.1.0 dev<br />
+                        &gt; next dev --port 3000
+                      </div>
+                      <div className="text-zinc-200">✓ ready on http://localhost:3000</div>
                     </div>
-                    <div className="text-green-400">✓ ready on http://localhost:3000</div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        </ContainerScroll>
-      </div>
-      
-      {/* Ticker */}
-      <div className="w-full overflow-hidden border-t border-white/[0.06] mt-8 py-4 flex">
-        <div className="flex whitespace-nowrap animate-[marquee_20s_linear_infinite]">
-          {['🚀 v2.0 released', '·', 'Yjs real-time sync', '·', 'Docker sandboxes', '·', 'Consensus Merge', '·', 'LiveKit voice', '·', '🚀 v2.0 released', '·', 'Yjs real-time sync', '·', 'Docker sandboxes', '·', 'Consensus Merge', '·'].map((t, i) => (
-            <span key={i} className="mx-4 text-xs font-mono text-white/40">{t}</span>
-          ))}
+          </ContainerScroll>
         </div>
-      </div>
+        
+        {/* Ticker */}
+        <div className="w-full overflow-hidden border-t border-white/[0.06] mt-8 py-4 flex">
+          <div className="flex whitespace-nowrap animate-[marquee_20s_linear_infinite]">
+            {['SYNQ v2.0', '·', 'Yjs real-time sync', '·', 'Isolated cloud sandboxes', '·', 'Consensus Merge', '·', 'Built-in voice', '·', 'SYNQ v2.0', '·', 'Yjs real-time sync', '·', 'Isolated cloud sandboxes', '·', 'Consensus Merge', '·'].map((t, i) => (
+              <span key={i} className="mx-4 text-xs font-mono text-white/40">{t}</span>
+            ))}
+          </div>
+        </div>
     </section>
   );
 }

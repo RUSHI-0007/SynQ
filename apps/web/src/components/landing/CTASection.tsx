@@ -4,13 +4,10 @@ import { RainbowButton } from '@/components/ui/RainbowButton';
 
 export function CTASection({ onCtaClick }: { onCtaClick: () => void }) {
   return (
-    <section id="cta" className="relative w-full max-w-7xl mx-auto px-6 py-32 flex flex-col items-center z-10 border-t border-white/[0.04]">
-      {/* Background glow */}
-      <div className="absolute inset-x-0 bottom-0 h-1/2 bg-[radial-gradient(ellipse_at_bottom,rgba(99,102,241,0.15)_0%,transparent_70%)] pointer-events-none" />
-
+    <section id="cta" className="relative w-full max-w-7xl mx-auto px-6 py-32 flex flex-col items-center z-10 border-t border-white/[0.06]">
       <div className="relative z-10 flex flex-col items-center text-center w-full max-w-3xl">
-        <div className="aos text-2xl font-bold tracking-[0.2em] font-sans text-white mb-12">
-          SYN<span className="text-indigo-500">Q</span>
+        <div className="aos text-2xl font-bold tracking-[0.2em] font-display text-white mb-12">
+          SYN<span className="text-white/50">Q</span>
         </div>
         
         <h2 className="aos d1 text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-bold tracking-tight text-center leading-[0.95] mb-8">

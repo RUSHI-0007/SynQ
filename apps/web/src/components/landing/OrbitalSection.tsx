@@ -16,11 +16,11 @@ interface OrbitalNode {
 }
 
 const NODES: OrbitalNode[] = [
-  { id: 'yjs', label: 'Yjs', icon: <span className="font-mono font-bold text-lg">Y</span>, angleDeg: 270, radius: 210, title: 'Yjs CRDTs', desc: 'Zero-conflict real-time sync across all editors simultaneously. Every keystroke in under 50ms.' },
-  { id: 'supabase', label: 'Supabase', icon: '⚡', angleDeg: 342, radius: 210, title: 'Supabase Realtime', desc: 'Presence, voting, and file-tree updates broadcast in real time. Postgres-backed, zero SPOF.' },
-  { id: 'livekit', label: 'LiveKit', icon: '🎙', angleDeg: 54, radius: 210, title: 'LiveKit WebRTC', desc: 'Sub-100ms voice audio. No Discord tab required. WebRTC SFU built for scale.' },
-  { id: 'docker', label: 'Docker', icon: '🐳', angleDeg: 126, radius: 210, title: 'Dockerode', desc: 'Dynamic container spin-up, fully isolated per project. Ready in 30 seconds from cold.' },
-  { id: 'monaco', label: 'Monaco', icon: <span className="font-mono font-bold text-sm">{'>_'}</span>, angleDeg: 198, radius: 210, title: 'Monaco + xterm.js', desc: 'Industry-grade editor and real bash terminal, shared live across your whole team.' },
+  { id: 'yjs', label: 'Yjs', icon: <span className="font-mono font-bold text-lg">Y</span>, angleDeg: 270, radius: 210, title: 'Yjs CRDTs', desc: 'Conflict-free real-time sync across every editor simultaneously.' },
+  { id: 'supabase', label: 'Supabase', icon: <span className="font-mono font-bold text-sm">DB</span>, angleDeg: 342, radius: 210, title: 'Supabase Realtime', desc: 'Presence, voting, and project state updates broadcast in real time.' },
+  { id: 'livekit', label: 'LiveKit', icon: <span className="font-mono font-bold text-sm">AV</span>, angleDeg: 54, radius: 210, title: 'LiveKit WebRTC', desc: 'Built-in voice channels with zero tab switching required.' },
+  { id: 'docker', label: 'E2B', icon: <span className="font-mono font-bold text-sm">VM</span>, angleDeg: 126, radius: 210, title: 'Cloud Sandboxes', desc: 'Isolated cloud sandboxes per project with terminal and live previews.' },
+  { id: 'monaco', label: 'Monaco', icon: <span className="font-mono font-bold text-sm">{'>_'}</span>, angleDeg: 198, radius: 210, title: 'Monaco + xterm.js', desc: 'Full code editor and bash terminal, shared across your whole team.' },
 ];
 
 export function OrbitalSection() {
@@ -45,11 +45,11 @@ export function OrbitalSection() {
 
   return (
     <section id="foundation" className="relative w-full max-w-7xl mx-auto px-6 py-32 flex flex-col items-center z-10">
-      <div className="aos text-[#6366f1] text-xs font-semibold tracking-[0.2em] mb-6 inline-flex items-center gap-2">
-        <span className="bg-[#6366f1] w-[6px] h-[6px] rounded-full inline-block" />
+      <div className="aos text-zinc-400 text-xs font-semibold tracking-[0.2em] mb-6 inline-flex items-center gap-2 font-mono">
+        <span className="bg-white w-[6px] h-[6px] rounded-full inline-block" />
         FOUNDATION
       </div>
-      <h2 className="aos d1 text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-center leading-tight mb-6">
+      <h2 className="aos d1 font-display text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-center leading-tight mb-6">
         Built on a rock-solid stack
       </h2>
       <p className="aos d2 text-white/50 text-base md:text-xl max-w-2xl text-center mb-32 font-light">
@@ -60,23 +60,21 @@ export function OrbitalSection() {
       <div className="relative w-full max-w-[600px] aspect-square flex items-center justify-center mt-10 mb-20 perspective-1000">
         
         {/* Giant rotating ring */}
-        <div className="absolute inset-8 rounded-full border border-indigo-500/30 animate-[spin_40s_linear_infinite_reverse]" />
+        <div className="absolute inset-8 rounded-full border border-white/15 animate-[spin_40s_linear_infinite_reverse]" />
         
-        {/* Core Glow */}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(99,102,241,0.15)_0%,transparent_50%))] mix-blend-screen pointer-events-none" />
+        {/* Subtle radial */}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.06)_0%,transparent_55%)] pointer-events-none" />
 
         {/* Center Node */}
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 rounded-full bg-[#0a0a10] border-2 border-indigo-500 shadow-[0_0_40px_rgba(99,102,241,0.6)] flex items-center justify-center z-20">
-          <Laptop className="w-8 h-8 text-indigo-400" />
-          <div className="absolute inset-0 rounded-full bg-indigo-500 opacity-20 animate-ping" />
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 rounded-full bg-[#09090B] border border-white/30 flex items-center justify-center z-20">
+          <Laptop className="w-8 h-8 text-white" />
         </div>
 
         {/* Orbiting Nodes */}
         {NODES.map(node => {
           const rad = toRad(node.angleDeg);
-          // Distribute circularly: 50% is center, offset by radius. radius is scaled proportionally.
-          const xOffset = Math.cos(rad) * 45; // percentage
-          const yOffset = Math.sin(rad) * 45; // percentage
+          const xOffset = Math.cos(rad) * 45;
+          const yOffset = Math.sin(rad) * 45;
           const isActive = activeNode === node.id;
 
           return (
@@ -84,8 +82,8 @@ export function OrbitalSection() {
               key={node.id}
               className={`orbital-node absolute w-16 h-16 -ml-8 -mt-8 rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-300 backdrop-blur-md border ${
                 isActive 
-                  ? 'bg-indigo-600/30 border-indigo-400 scale-110 z-50 shadow-[0_0_30px_rgba(99,102,241,0.5)]' 
-                  : 'bg-white/5 border-white/20 hover:bg-white/10 hover:border-indigo-400 hover:scale-105 z-30'
+                  ? 'bg-white text-[#09090B] border-white scale-110 z-50' 
+                  : 'bg-[#111113] text-white border-white/20 hover:bg-white/10 hover:border-white/50 hover:scale-105 z-30'
               }`}
               style={{
                 left: `${50 + xOffset}%`,
@@ -94,8 +92,8 @@ export function OrbitalSection() {
               onMouseEnter={() => setActiveNode(node.id)}
               onMouseLeave={() => setActiveNode(null)}
             >
-              <div className="text-2xl mb-1">{node.icon}</div>
-              <div className={`absolute -bottom-8 whitespace-nowrap text-xs font-semibold tracking-wider transition-opacity duration-300 ${isActive ? 'text-indigo-300 opacity-100' : 'text-white/60 opacity-0 group-hover:opacity-100'}`}>
+              <div className="text-xl mb-0.5">{node.icon}</div>
+              <div className={`absolute -bottom-7 whitespace-nowrap text-xs font-medium tracking-wider transition-opacity duration-300 ${isActive ? 'text-white opacity-100' : 'text-white/50'}`}>
                 {node.label}
               </div>
 

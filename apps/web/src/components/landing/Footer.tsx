@@ -4,12 +4,12 @@ import Link from 'next/link';
 
 export function Footer() {
   return (
-    <footer id="footer" className="w-full border-t border-white/[0.06] bg-[#050508] pt-20 pb-10 z-10 relative">
+    <footer id="footer" className="w-full border-t border-white/[0.06] bg-[#09090B] pt-20 pb-10 z-10 relative font-landing">
       <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-5 gap-12 md:gap-8">
         
         <div className="flex flex-col">
-          <div className="text-xl font-bold tracking-[0.2em] font-sans text-white mb-4">
-            SYN<span className="text-indigo-500">Q</span>
+          <div className="text-xl font-bold tracking-[0.2em] font-display text-white mb-4">
+            SYN<span className="text-white/50">Q</span>
           </div>
           <div className="text-sm text-white/40 leading-relaxed">
             &copy; {new Date().getFullYear()} SYNQ Systems, Inc.<br />

@@ -27,6 +27,8 @@ const config: Config = {
       fontFamily: {
         sans: ['var(--font-ibm-plex-sans)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-jetbrains-mono)', 'monospace'],
+        display: ['var(--font-space-grotesk)', 'var(--font-plus-jakarta)', 'sans-serif'],
+        landing: ['var(--font-plus-jakarta)', 'system-ui', 'sans-serif'],
       },
     },
   },

@@ -85,7 +85,7 @@ export default function LandingPage() {
   }, []);
 
   return (
-    <div className="bg-[#030303] min-h-screen w-full overflow-x-hidden text-white font-sans selection:bg-indigo-500/30">
+    <div className="bg-[#09090B] min-h-screen w-full overflow-x-hidden text-white font-landing selection:bg-white/20">
       {/* Background fixed elements */}
       <div id="stars-global" className="fixed inset-0 pointer-events-none z-0">
         {[...Array(60)].map((_, i) => {
