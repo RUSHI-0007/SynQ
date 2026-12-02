@@ -9,9 +9,29 @@ import { useConsensus } from "@/features/merge/useConsensus";
 import { VoiceRoom } from "@/features/voice/VoiceRoom";
 import { InviteButton } from "@/features/projects/InviteButton";
 import { PresenceAvatars } from "@/components/presence/PresenceAvatars";
+import { AiMessageBody, type AiToolAction } from "@/components/workspace/AiMessageBody";
 import type { CollabConnectionStatus, PresenceParticipant } from "@/lib/collab";
 import { FileNode } from "@hackathon/shared-types";
 import { useRouter } from "next/navigation";
+import {
+  ChevronRight,
+  FileCode2,
+  FilePlus,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  LayoutGrid,
+  Loader2,
+  MessageSquare,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Send,
+  Settings,
+  Terminal as TerminalIcon,
+  Trash2,
+  X,
+} from "lucide-react";
 import "@/app/redesign/redesign.css";
 
 // Dynamic imports for browser-only APIs
@@ -125,6 +145,28 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
   const [aiOpen, setAiOpen] = useState(false);
   const [activePresence, setActivePresence] = useState<any[]>([]);
   const [collabStatus, setCollabStatus] = useState<CollabConnectionStatus>('connecting');
+  const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(new Set());
+
+  const handleDirtyChange = React.useCallback((filePath: string, isDirty: boolean) => {
+    setDirtyFiles((prev) => {
+      const has = prev.has(filePath);
+      if (has === isDirty) return prev;
+      const next = new Set(prev);
+      if (isDirty) next.add(filePath);
+      else next.delete(filePath);
+      return next;
+    });
+  }, []);
+
+  const hasRequirementsTxt = React.useMemo(() => {
+    const walk = (nodes: FileNode[]): boolean =>
+      nodes.some((n) =>
+        n.type === 'file'
+          ? n.name === 'requirements.txt' || n.path === 'requirements.txt'
+          : Boolean(n.children && walk(n.children))
+      );
+    return walk(tree);
+  }, [tree]);
   
   // File Operations State
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -151,6 +193,8 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
   const [aiTyping, setAiTyping] = useState(false);
   const [aiInput, setAiInput] = useState("");
   const [aiError, setAiError] = useState<string | null>(null);
+  const aiBodyRef = React.useRef<HTMLDivElement | null>(null);
+  const isUserScrolledUpRef = React.useRef(false);
   const [aiMessages, setAiMessages] = useState<Array<{
     id: string;
     sender: string;
@@ -162,7 +206,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
     isUser: boolean;
     role?: 'user' | 'ai';
     isError?: boolean;
-    actions?: Array<{ type: 'exec' | 'reload'; tool?: string; path: string }>;
+    actions?: AiToolAction[];
   }>>([
     {
       id: "1",
@@ -175,6 +219,49 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       isUser: false
     }
   ]);
+
+  // Cmd/Ctrl+I shortcut to toggle AI Assistant
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        setAiOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Auto-scroll AI chat to newest message unless user scrolled up
+  useEffect(() => {
+    const el = aiBodyRef.current;
+    if (!el || isUserScrolledUpRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [aiMessages, aiTyping]);
+
+  const handleAiBodyScroll = () => {
+    const el = aiBodyRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isUserScrolledUpRef.current = distanceFromBottom > 40;
+  };
+
+  const handleClearAiChat = () => {
+    setAiError(null);
+    isUserScrolledUpRef.current = false;
+    setAiMessages([
+      {
+        id: Date.now().toString(),
+        sender: "SYNQ AI",
+        senderInitials: "S",
+        time: "just now",
+        content: "Chat cleared. How can I help you build?",
+        reasoning: false,
+        diff: false,
+        isUser: false,
+      },
+    ]);
+  };
 
   // Keep open tabs synced with activeFile selection from useFileSystem
   useEffect(() => {
@@ -394,7 +481,8 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       let sseBuffer = "";
       let streamedResponse = "";
       let streamError: string | null = null;
-      const toolActions: Array<{ type: 'exec' | 'reload'; tool?: string; path: string }> = [];
+      const toolActions: AiToolAction[] = [];
+      const MAX_TOOL_STEPS = 5;
 
       const handleEventBlock = (block: string) => {
         const dataLines = block
@@ -418,12 +506,23 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
             );
           } else if (parsed.action === 'EXEC_START') {
-            toolActions.push({ type: 'exec', tool: parsed.tool, path: parsed.path });
+            if (toolActions.length >= MAX_TOOL_STEPS) {
+              streamError = `Stopped after ${MAX_TOOL_STEPS} tool steps to prevent a loop.`;
+              setAiError(streamError);
+              done = true;
+              return;
+            }
+            toolActions.push({ type: 'exec', tool: parsed.tool, path: parsed.path, status: 'running' });
             setAiMessages(prev =>
               prev.map(m => m.id === aiMessageId ? { ...m, actions: [...toolActions] } : m)
             );
           } else if (parsed.action === 'RELOAD_FILE') {
-            toolActions.push({ type: 'reload', path: parsed.path });
+            const idx = toolActions.findIndex(a => a.path === parsed.path && a.status === 'running');
+            if (idx !== -1) {
+              toolActions[idx] = { ...toolActions[idx]!, type: 'reload', status: 'done' };
+            } else {
+              toolActions.push({ type: 'reload', path: parsed.path, status: 'done' });
+            }
             setAiMessages(prev =>
               prev.map(m => m.id === aiMessageId ? { ...m, actions: [...toolActions] } : m)
             );
@@ -433,15 +532,24 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
           } else if (parsed.error) {
             streamError = String(parsed.error);
             setAiError(streamError);
+            const runningIdx = toolActions.findIndex(a => a.status === 'running');
+            if (runningIdx !== -1) {
+              toolActions[runningIdx] = {
+                ...toolActions[runningIdx]!,
+                status: 'error',
+                detail: streamError,
+              };
+            }
             setAiMessages(prev =>
               prev.map(m =>
                 m.id === aiMessageId
                   ? {
                       ...m,
-                      isError: true,
-                      content: streamedResponse
-                        ? `${streamedResponse}\n\nError: ${streamError}`
-                        : streamError!,
+                      isError: runningIdx === -1,
+                      actions: [...toolActions],
+                      content: runningIdx === -1
+                        ? (streamedResponse ? `${streamedResponse}\n\nError: ${streamError}` : streamError!)
+                        : streamedResponse,
                     }
                   : m
               )
@@ -520,15 +628,19 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       if (n.type === "directory") {
         const isOpen = expandedDirs.has(nodePath);
         return (
-          <React.Fragment key={key}>
+          <React.Fragment key={nodePath}>
             <div className={`ti group ${isOpen ? 'exp' : ''}`} style={{ paddingLeft: pad }} onClick={() => toggleDir(nodePath)}>
-              <svg className="ch shrink-0" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 2l4 4-4 4" /></svg>
-              <span className="fi shrink-0" style={{ fontSize: 12 }}>📁</span>
-              
+              <ChevronRight size={12} className="ch shrink-0" />
+              {isOpen ? (
+                <FolderOpen size={14} className="text-[var(--muted)] shrink-0" />
+              ) : (
+                <Folder size={14} className="text-[var(--muted)] shrink-0" />
+              )}
+
               {isRenaming ? (
                 <input 
                   type="text" autoFocus
-                  className="bg-[#0a0a0c] border border-blue-500/50 text-xs px-1 text-white outline-none w-full ml-1" 
+                  className="bg-[var(--bg)] border border-[var(--accent)] text-[13px] px-1.5 py-0.5 rounded text-[var(--text)] outline-none w-full ml-1" 
                   value={renameValue} onChange={e => setRenameValue(e.target.value)} 
                   onKeyDown={handleRenameSubmit} onClick={e => e.stopPropagation()} onBlur={() => setRenamingPath(null)}
                 />
@@ -537,26 +649,44 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               )}
 
               {!isRenaming && (
-                <div className="hidden group-hover:flex ml-auto items-center gap-1.5 pr-2" onClick={e => e.stopPropagation()}>
-                  <button title="New File" onClick={(e) => { e.stopPropagation(); setExpandedDirs(new Set(expandedDirs).add(nodePath)); setCreatingFileParent(nodePath); setCreateValue(""); }} className="hover:text-white">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                <div className="flex sm:hidden sm:group-hover:flex ml-auto items-center gap-1 pr-1 shrink-0" onClick={e => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    title="New File"
+                    aria-label={`New file in ${n.name}`}
+                    onClick={(e) => { e.stopPropagation(); setExpandedDirs(new Set(expandedDirs).add(nodePath)); setCreatingFileParent(nodePath); setCreateValue(""); }}
+                    className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+                  >
+                    <FilePlus size={16} />
                   </button>
-                  <button title="Rename" onClick={(e) => { e.stopPropagation(); setRenamingPath(nodePath); setRenameValue(n.name); }} className="hover:text-blue-400">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                  <button
+                    type="button"
+                    title="Rename"
+                    aria-label={`Rename ${n.name}`}
+                    onClick={(e) => { e.stopPropagation(); setRenamingPath(nodePath); setRenameValue(n.name); }}
+                    className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+                  >
+                    <Pencil size={16} />
                   </button>
-                  <button title="Delete" onClick={(e) => handleDelete(e, nodePath)} className="hover:text-red-400">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                  <button
+                    type="button"
+                    title="Delete"
+                    aria-label={`Delete ${n.name}`}
+                    onClick={(e) => handleDelete(e, nodePath)}
+                    className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--bg)]"
+                  >
+                    <Trash2 size={16} />
                   </button>
                 </div>
               )}
             </div>
             <div className={`tc ${isOpen ? 'open' : ''}`}>
               {isOpen && creatingFileParent === nodePath && (
-                <div className="ti" style={{ paddingLeft: pad + 20 }}>
-                  <svg className="fi shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                <div className="ti" style={{ paddingLeft: pad + 16 }}>
+                  <FileCode2 size={14} className="text-[var(--muted)] shrink-0" />
                   <input 
                     type="text" autoFocus
-                    className="bg-[#0a0a0c] border border-blue-500/50 text-xs px-1 text-white outline-none w-full ml-1" 
+                    className="bg-[var(--bg)] border border-[var(--accent)] text-[13px] px-1.5 py-0.5 rounded text-[var(--text)] outline-none w-full ml-1" 
                     value={createValue} onChange={e => setCreateValue(e.target.value)} 
                     onKeyDown={handleCreateSubmit} onBlur={() => setTimeout(() => setCreatingFileParent(null), 150)}
                   />
@@ -569,13 +699,13 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       } else {
         const isActive = nodePath === activeFile;
         return (
-          <div key={key} className={`ti group ${isActive ? 'active' : ''}`} style={{ paddingLeft: pad + 14 }} onClick={() => openFile(nodePath)}>
-            <span className="fi shrink-0" style={{ fontSize: 9, fontWeight: 800, color: getIconBg(n.name), fontFamily: "var(--font-brand)", letterSpacing: "-.3px" }}>{getIconChars(n.name)}</span>
-            
+          <div key={nodePath} className={`ti group ${isActive ? 'active' : ''}`} style={{ paddingLeft: pad + 14 }} onClick={() => openFile(nodePath)}>
+            <FileCode2 size={14} className={isActive ? 'text-[var(--accent)] shrink-0' : 'text-[var(--muted)] shrink-0 opacity-75'} />
+
             {isRenaming ? (
               <input 
                 type="text" autoFocus
-                className="bg-[#0a0a0c] border border-blue-500/50 text-xs px-1 text-white outline-none w-full ml-1 flex-1" 
+                className="bg-[var(--bg)] border border-[var(--accent)] text-[13px] px-1.5 py-0.5 rounded text-[var(--text)] outline-none w-full ml-1 flex-1" 
                 value={renameValue} onChange={e => setRenameValue(e.target.value)} 
                 onKeyDown={handleRenameSubmit} onClick={e => e.stopPropagation()} onBlur={() => setRenamingPath(null)}
               />
@@ -584,12 +714,24 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
             )}
 
             {!isRenaming && (
-              <div className="hidden group-hover:flex ml-auto items-center gap-1.5 pr-2" onClick={e => e.stopPropagation()}>
-                <button title="Rename" onClick={(e) => { e.stopPropagation(); setRenamingPath(nodePath); setRenameValue(n.name); }} className="hover:text-blue-400">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+              <div className="flex sm:hidden sm:group-hover:flex ml-auto items-center gap-1 pr-1 shrink-0" onClick={e => e.stopPropagation()}>
+                <button
+                  type="button"
+                  title="Rename"
+                  aria-label={`Rename ${n.name}`}
+                  onClick={(e) => { e.stopPropagation(); setRenamingPath(nodePath); setRenameValue(n.name); }}
+                  className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+                >
+                  <Pencil size={16} />
                 </button>
-                <button title="Delete" onClick={(e) => handleDelete(e, nodePath)} className="hover:text-red-400">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                <button
+                  type="button"
+                  title="Delete"
+                  aria-label={`Delete ${n.name}`}
+                  onClick={(e) => handleDelete(e, nodePath)}
+                  className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--bg)]"
+                >
+                  <Trash2 size={16} />
                 </button>
               </div>
             )}
@@ -739,8 +881,26 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               );
             })()}
           </div>
-          <button className="vote-chip mr-2 shrink-0" onClick={handleProposeMerge} disabled={isProposing}>
-            <div className="v-pulse"></div>
+          <button
+            type="button"
+            onClick={() => setAiOpen((v) => !v)}
+            title="Toggle AI Assistant (Cmd/Ctrl+I)"
+            aria-label="Toggle AI Assistant"
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[12px] font-medium border transition-colors ${
+              aiOpen
+                ? 'bg-[var(--raised)] border-[var(--accent)] text-[var(--accent)]'
+                : 'bg-[var(--raised)] border-[var(--border)] text-[var(--text)] hover:border-[var(--muted)]'
+            }`}
+          >
+            <MessageSquare size={13} />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            className="px-3 py-1 rounded text-[12px] font-semibold bg-[var(--accent)] text-[var(--bg)] hover:opacity-90 disabled:opacity-50 shrink-0"
+            onClick={handleProposeMerge}
+            disabled={isProposing}
+          >
             {isProposing ? 'Proposing...' : 'Propose Merge'}
           </button>
           <div className="hidden lg:block shrink-0"><InviteButton projectId={params.id} /></div>
@@ -776,14 +936,17 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
         <aside className={`sidebar shrink-0 flex flex-col min-h-0 ${mobileSidebarOpen ? 'mobile-open' : ''}`} style={{ display: activePanel ? "flex" : "none" }}>
           {activePanel === 'explorer' && (
             <>
-              <div className="sb-head shrink-0 flex items-center justify-between group">
+              <div className="sb-head shrink-0 flex items-center justify-between">
                 <span>Explorer</span>
-                <div className="flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button className="sb-search hover:text-white" title="New File" onClick={() => { setCreatingFileParent(""); setCreateValue(""); }}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
-                  </button>
-                  <button className="sb-search hover:text-white" title="New Folder" onClick={() => { setCreatingFileParent(""); setCreateValue(""); }}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    className="w-7 h-7 flex items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--raised)]"
+                    title="New File"
+                    aria-label="New File"
+                    onClick={() => { setCreatingFileParent(""); setCreateValue(""); }}
+                  >
+                    <FilePlus size={16} />
                   </button>
                 </div>
               </div>
@@ -988,26 +1151,37 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
             {openTabs.map(f => {
               const name = f.split('/').pop() || f;
               const isActive = f === activeFile;
+              const isDirty = dirtyFiles.has(f);
               return (
                 <div key={f} className={`tab ${isActive ? 'active' : ''}`} onClick={() => openFile(f)}>
-                  <span className="tab-icon" style={{ background: getIconBg(name), color: "white", fontSize: 8, fontWeight: 800, fontFamily: "var(--font-brand)" }}>{getIconChars(name)}</span>
-                  <span className="truncate max-w-[120px]">{name}</span>
-                  <span className="tab-close" onClick={(e) => handleTabClose(e, f)}>
-                    <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M2 2l6 6M8 2l-6 6" /></svg>
-                  </span>
+                  <FileCode2 size={13} className={isActive ? 'text-[var(--accent)] shrink-0' : 'text-[var(--muted)] shrink-0'} />
+                  <span className="truncate max-w-[140px]">{name}</span>
+                  {isDirty && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" title="Unsaved changes" />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Close ${name}`}
+                    className="tab-close"
+                    onClick={(e) => handleTabClose(e, f)}
+                  >
+                    <X size={13} />
+                  </button>
                 </div>
               );
             })}
-            <div className="tab-add" onClick={() => showToast('New file...')}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            </div>
-            <div className="tab-toolbar hidden md:flex">
-              <button className="tb-icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ width: 14, height: 14 }}><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg></button>
-              <button className="tb-icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" style={{ width: 14, height: 14 }}><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.59 13.51l6.83 3.98" /></svg></button>
-            </div>
+            <button
+              type="button"
+              aria-label="New file"
+              title="New file"
+              className="w-8 h-9 flex items-center justify-center text-[var(--muted)] hover:text-[var(--text)]"
+              onClick={() => { setActivePanel('explorer'); setCreatingFileParent(''); setCreateValue(''); }}
+            >
+              <Plus size={14} />
+            </button>
           </div>
 
-          {/* CODE VIEW (Uses the real EditorCanvas component now) */}
+          {/* CODE VIEW */}
           <div className="editor-content flex-1 min-h-0 relative z-0" style={{ display: currentMode === 'code' ? 'flex' : 'none' }}>
             <EditorCanvas 
               activeFile={activeFile || ''} 
@@ -1015,6 +1189,8 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               currentUser={user}
               initialContent={activeContent}
               contentVersion={contentVersion}
+              hasRequirementsTxt={hasRequirementsTxt}
+              onDirtyChange={handleDirtyChange}
             />
             {loading && (
                <div className="absolute inset-0 bg-[#050505]/50 backdrop-blur-sm z-10 flex items-center justify-center">
@@ -1076,7 +1252,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                     </button>
                   </div>
                 </div>
-                <div className="pv-frame flex-1 bg-zinc-900 border border-t-0 border-white/5 overflow-hidden relative">
+                <div className="pv-frame flex-1 bg-[var(--bg)] border border-t-0 border-[var(--border)] overflow-hidden relative">
                    {previewUrl ? (
                      <iframe
                        key={`${previewUrl}-${previewKey}`}
@@ -1086,10 +1262,26 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                      />
                    ) : (
-                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-zinc-600 font-mono text-xs tracking-wider">
-                       <svg className="w-10 h-10 opacity-40 animate-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1"><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></svg>
-                       <span>RUN YOUR APP IN THE TERMINAL FIRST</span>
-                       <span className="text-zinc-700 normal-case">e.g. <code className="text-indigo-400">npm run dev</code> or <code className="text-indigo-400">python main.py</code></span>
+                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[var(--muted)] text-[13px] px-6 text-center">
+                       <LayoutGrid size={28} className="text-[var(--muted)] opacity-60" />
+                       <p className="text-[var(--text)] font-medium">
+                         No app running on port {previewPort || '8000'}.
+                       </p>
+                       <p className="text-[12px] text-[var(--muted)]">
+                         Run a dev server in the terminal to see it here.
+                       </p>
+                       <button
+                         type="button"
+                         onClick={() => {
+                           const p = Number(previewPort);
+                           fetchPreviewUrl(Number.isInteger(p) && p >= 1 && p <= 65535 ? p : undefined);
+                           setPreviewKey((k) => k + 1);
+                         }}
+                         className="mt-1 flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--border)] bg-[var(--panel)] text-[12px] text-[var(--text)] hover:border-[var(--accent)]"
+                       >
+                         <RefreshCw size={13} />
+                         Refresh
+                       </button>
                      </div>
                    )}
                 </div>
@@ -1150,43 +1342,54 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
         </main>
 
         {/* AI PANEL */}
-        <aside className={`ai-panel shrink-0 ${aiOpen ? 'flex' : 'hidden'} ${mobileAiOpen ? 'mobile-open' : ''} flex-col`}>
+        <aside className={`ai-panel shrink-0 ${aiOpen ? 'flex' : 'hidden'} ${mobileAiOpen ? 'mobile-open' : ''} flex-col min-h-0`}>
           <div className="ai-ph flex items-center justify-between">
             <div className="ai-title flex items-center">
-              <div className="ai-dot"></div>
-              AI Assistance
+              <MessageSquare size={14} className="text-[var(--accent)]" />
+              <span>AI Assistance</span>
             </div>
-            <div className="flex items-center gap-2">
-              <button className="ai-chat-btn" onClick={() => showToast('Chat activated')}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" /></svg>
-                Chat
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleClearAiChat}
+                className="px-2 py-1 rounded border border-[var(--border)] bg-[var(--raised)] text-[12px] text-[var(--muted)] hover:text-[var(--text)]"
+                title="Clear chat"
+              >
+                Clear
               </button>
-              <button className="p-1 hover:text-white text-zinc-500 transition-colors" title="Close AI Panel" onClick={() => setAiOpen(false)}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              <button
+                type="button"
+                className="w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--raised)] text-[var(--muted)] hover:text-[var(--text)]"
+                title="Close AI Panel (Cmd/Ctrl+I)"
+                aria-label="Close AI Panel"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAiOpen(false);
+                  setMobileAiOpen(false);
+                }}
+              >
+                <X size={15} />
               </button>
             </div>
           </div>
-          <div className="ai-body">
+          <div ref={aiBodyRef} onScroll={handleAiBodyScroll} className="ai-body">
             {activeFile && (
-              <div className="ctx-card">
-                <div className="ctx-icon">📦</div>
-                <div className="ctx-info">
-                  <div className="ctx-name truncate max-w-[200px]">{activeFile}</div>
-                  <div className="ctx-meta">Active Context</div>
-                </div>
+              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[12px] text-[var(--muted)] shrink-0">
+                <FileCode2 size={13} className="text-[var(--accent)] shrink-0" />
+                <span className="font-mono text-[var(--text)] truncate">{activeFile}</span>
               </div>
             )}
 
             {aiError && (
-              <div className="flex items-start justify-between gap-2 px-3 py-2.5 rounded-md bg-red-500/10 border border-red-500/30 text-red-300 text-xs leading-relaxed">
+              <div className="flex items-start justify-between gap-2 px-3 py-2 rounded border border-[var(--danger)] bg-[rgba(248,81,73,0.08)] text-[var(--danger)] text-[12px] shrink-0">
                 <span className="break-words">{aiError}</span>
                 <button
                   type="button"
                   onClick={() => setAiError(null)}
-                  className="text-red-400 hover:text-red-200 shrink-0 font-bold"
-                  title="Dismiss error"
+                  className="text-[var(--danger)] hover:opacity-80 shrink-0"
+                  aria-label="Dismiss error"
                 >
-                  ✕
+                  <X size={13} />
                 </button>
               </div>
             )}
@@ -1194,58 +1397,28 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
             {aiMessages.map(msg => (
               <div
                 key={msg.id}
-                className="ai-msg"
-                style={
-                  msg.isError
-                    ? { background: 'rgba(248,81,73,.08)', border: '1px solid rgba(248,81,73,.35)' }
-                    : msg.isUser
-                      ? { background: 'rgba(88,166,255,.06)', border: '1px solid rgba(88,166,255,.15)' }
-                      : {}
-                }
+                className={`ai-msg ${msg.isError ? 'ai-msg-error' : msg.isUser ? 'ai-msg-user' : ''}`}
               >
-                <div className="ai-msg-hd">
-                  <div className="ai-av" style={msg.isUser ? { background: 'var(--team-rk)' } : msg.isError ? { background: '#f85149', color: '#fff' } : {}}>{msg.senderInitials}</div>
-                  <span className="ai-name flex-1" style={msg.isError ? { color: '#fca5a5' } : msg.isUser ? { color: 'var(--text-2)' } : {}}>{msg.sender}</span>
-                  <span className="ai-time whitespace-nowrap">{msg.time}</span>
+                <div className="flex items-center justify-between gap-2 mb-1.5 text-[12px]">
+                  <span className="font-medium text-[var(--text)]">
+                    {msg.isUser ? 'You' : 'SYNQ AI'}
+                  </span>
+                  <span className="text-[var(--muted)]">{msg.time}</span>
                 </div>
-                <div className={`ai-msg-body break-words whitespace-pre-wrap ${msg.isError ? 'text-red-300' : ''}`}>
-                  {msg.content}
-                  {msg.actions && msg.actions.length > 0 && (
-                    <div className="mt-2 space-y-1.5">
-                      {msg.actions.map((act, idx) =>
-                        act.type === 'exec' ? (
-                          <div
-                            key={`${msg.id}-act-${idx}`}
-                            className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[11px] font-mono"
-                          >
-                            <span>Executing <code>{act.tool}</code> on {act.path}...</span>
-                          </div>
-                        ) : (
-                          <div
-                            key={`${msg.id}-act-${idx}`}
-                            className="text-emerald-400 text-[11px] font-mono"
-                          >
-                            ✓ Successfully updated <code>{act.path}</code>
-                          </div>
-                        )
-                      )}
-                    </div>
-                  )}
-                </div>
+                <AiMessageBody
+                  content={msg.content}
+                  isError={msg.isError}
+                  actions={msg.actions}
+                />
               </div>
             ))}
 
             {aiTyping && (
-              <div className="ai-msg">
-                <div className="ai-msg-hd">
-                  <div className="ai-av">S</div>
-                  <span className="ai-name">SYNQ AI</span>
-                  <span className="ai-time">typing...</span>
-                </div>
-                <div className="typing-ind"><span></span><span></span><span></span></div>
+              <div className="ai-msg flex items-center gap-2 text-[12px] text-[var(--muted)]">
+                <Loader2 size={14} className="animate-spin text-[var(--accent)]" />
+                <span>SYNQ AI is thinking...</span>
               </div>
             )}
-            
           </div>
 
           <div className="ai-input-area">
@@ -1263,16 +1436,15 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                   } 
                 }}
               />
-              <div className="ai-btns">
-                <button className="ai-ib" title="Voice input">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" /><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8" /></svg>
-                </button>
-                <button className="builder-btn hidden 2xl:flex">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 9h6M9 13h6M9 17h4" /></svg>
-                  Builder
-                </button>
-                <button className="send-btn" onClick={handleAISend}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleAISend}
+                  disabled={aiTyping || !aiInput.trim()}
+                  aria-label="Send message"
+                  className="w-7 h-7 flex items-center justify-center rounded bg-[var(--accent)] text-[var(--bg)] hover:opacity-90 disabled:opacity-40"
+                >
+                  <Send size={13} />
                 </button>
               </div>
             </div>

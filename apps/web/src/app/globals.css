@@ -1,17 +1,52 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
-
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --background: #0f172a;
-  --foreground: #f8fafc;
+  --bg: #111113;
+  --panel: #17171A;
+  --raised: #1D1D21;
+  --border: #2A2A2F;
+  --text: #E6E6E8;
+  --muted: #8B8B93;
+  --accent: #3DDC97;
+  --danger: #F85149;
+  --warning: #D29922;
+
+  /* Compatibility aliases */
+  --background: var(--bg);
+  --foreground: var(--text);
 }
 
 body {
-  background-color: var(--background);
-  color: var(--foreground);
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ibm-plex-sans), system-ui, sans-serif;
 }
 
+/* Minimal syntax highlighting for AI code blocks */
+.hljs {
+  background: var(--bg) !important;
+  color: var(--text) !important;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-title.function_ {
+  color: #79c0ff;
+}
+.hljs-string,
+.hljs-attr {
+  color: #a5d6ff;
+}
+.hljs-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+.hljs-number,
+.hljs-literal {
+  color: var(--accent);
+}
+.hljs-title,
+.hljs-type {
+  color: #ffa657;
+}

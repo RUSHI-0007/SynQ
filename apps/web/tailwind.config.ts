@@ -10,8 +10,23 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: 'var(--background)',
-        foreground: 'var(--foreground)',
+        background: 'var(--bg)',
+        foreground: 'var(--text)',
+        ide: {
+          bg: 'var(--bg)',
+          panel: 'var(--panel)',
+          raised: 'var(--raised)',
+          border: 'var(--border)',
+          text: 'var(--text)',
+          muted: 'var(--muted)',
+          accent: 'var(--accent)',
+          danger: 'var(--danger)',
+          warning: 'var(--warning)',
+        },
+      },
+      fontFamily: {
+        sans: ['var(--font-ibm-plex-sans)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-jetbrains-mono)', 'monospace'],
       },
     },
   },

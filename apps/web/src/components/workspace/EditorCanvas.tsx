@@ -4,6 +4,7 @@ import React, { useRef, useCallback, useEffect, useState } from 'react';
 import Editor, { OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useAuth } from '@clerk/nextjs';
+import { Play, FileCode2 } from 'lucide-react';
 import { getApiUrl, getApiHeaders } from '@/lib/api-client';
 import { useCollabEditor } from '@/features/ide/useCollabEditor';
 import { PresenceAvatars } from '@/components/presence/PresenceAvatars';
@@ -95,6 +96,8 @@ interface EditorCanvasProps {
   activeFile: string;
   initialContent?: string;
   contentVersion?: number;
+  hasRequirementsTxt?: boolean;
+  onDirtyChange?: (filePath: string, isDirty: boolean) => void;
 }
 
 export const EditorCanvas: React.FC<EditorCanvasProps> = ({
@@ -102,11 +105,14 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   activeFile,
   initialContent,
   contentVersion = 0,
+  hasRequirementsTxt = false,
+  onDirtyChange,
 }) => {
   const { getToken } = useAuth();
   const [editorInstance, setEditorInstance] = useState<editor.IStandaloneCodeEditor | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedRef = useRef<string>('');
+  const pipInstalledRef = useRef<Set<string>>(new Set());
 
   const { onEditorMount, status, participants, reconnect, errorMessage } = useCollabEditor({
     projectId,
@@ -118,13 +124,20 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   useEffect(() => {
     if (typeof initialContent === 'string') {
       lastSavedRef.current = initialContent;
+      if (activeFile) onDirtyChange?.(activeFile, false);
     }
-  }, [activeFile, initialContent]);
+  }, [activeFile, initialContent, onDirtyChange]);
 
   const handleRunFile = () => {
     if (!activeFile) return;
 
-    const command = getRunCommand(activeFile);
+    const ext = activeFile.split('.').pop()?.toLowerCase();
+    let command = getRunCommand(activeFile);
+
+    if (ext === 'py' && hasRequirementsTxt && !pipInstalledRef.current.has(projectId)) {
+      pipInstalledRef.current.add(projectId);
+      command = `echo "[SYNQ] Installing Python dependencies from requirements.txt..." && pip install -r requirements.txt && ${command}`;
+    }
 
     window.dispatchEvent(new CustomEvent('inject-terminal-command', {
       detail: `${command}\r\n`
@@ -153,6 +166,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         );
         if (res.ok) {
           lastSavedRef.current = content;
+          onDirtyChange?.(activeFile, false);
           console.log('[EditorCanvas] Auto-saved:', activeFile);
         } else {
           console.error(`[EditorCanvas] Failed to save ${activeFile}: ${res.statusText}`);
@@ -161,13 +175,14 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         console.error('[EditorCanvas] Auto-save failed:', e);
       }
     }, 1000);
-  }, [activeFile, projectId, getToken]);
+  }, [activeFile, projectId, getToken, onDirtyChange]);
 
   useEffect(() => {
     if (!editorInstance || !activeFile) return;
 
     const disposable = editorInstance.onDidChangeModelContent(() => {
       const currentValue = editorInstance.getValue();
+      onDirtyChange?.(activeFile, currentValue !== lastSavedRef.current);
       scheduleSave(currentValue);
     });
 
@@ -178,7 +193,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         saveTimerRef.current = null;
       }
     };
-  }, [editorInstance, activeFile, scheduleSave]);
+  }, [editorInstance, activeFile, scheduleSave, onDirtyChange]);
 
   const handleEditorBeforeMount = (monaco: any) => {
     monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
@@ -212,15 +227,13 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const statusMeta = getStatusPresentation(status);
 
   return (
-    <div className="w-full h-full flex flex-col pt-[60px]" style={{ backgroundColor: '#050505' }}>
-      {/* File Header, Presence Avatars, Connection Status & Smart Run Button */}
+    <div className="w-full h-full flex flex-col bg-[var(--bg)]">
+      {/* File Header, Presence Avatars, Connection Status & Run Button */}
       {activeFile ? (
-        <div className="flex items-center justify-between gap-3 px-6 py-2 bg-[#0a0a0c] border-b border-white/5 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex items-center justify-center w-6 h-6 rounded bg-white/5 border border-white/10 shrink-0">
-              <span className="text-[10px] font-bold text-zinc-400 uppercase">{activeFile.split('.').pop()?.substring(0, 3)}</span>
-            </div>
-            <span className="text-sm font-mono text-zinc-300 truncate">{activeFile}</span>
+        <div className="flex items-center justify-between gap-3 px-4 py-1.5 bg-[var(--panel)] border-b border-[var(--border)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileCode2 size={14} className="text-[var(--muted)] shrink-0" />
+            <span className="text-[13px] font-mono text-[var(--text)] truncate">{activeFile}</span>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -236,7 +249,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     ? 'Click to reconnect Yjs collaboration'
                     : `Collaboration status: ${statusMeta.label}`
               }
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-mono transition-colors ${statusMeta.badgeClass} ${
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[12px] font-mono ${statusMeta.badgeClass} ${
                 statusMeta.clickable ? 'cursor-pointer' : 'cursor-default'
               }`}
             >
@@ -245,10 +258,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={handleRunFile}
-              className="flex items-center gap-2 px-4 py-1.5 text-xs font-semibold text-emerald-400 bg-emerald-400/10 border border-emerald-400/20 rounded-md hover:bg-emerald-400/20 transition-all shadow-[0_0_10px_rgba(52,211,153,0.1)] hover:shadow-[0_0_15px_rgba(52,211,153,0.3)] active:scale-95 outline-none focus:ring-2 focus:ring-emerald-400/30"
+              className="flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium text-[var(--bg)] bg-[var(--accent)] rounded hover:opacity-90 transition-opacity"
             >
-              ▶ Run File
+              <Play size={12} className="fill-current" />
+              Run File
             </button>
           </div>
         </div>
@@ -256,18 +271,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
       <div className="flex-1 min-h-0 relative">
         {!activeFile ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#050505] text-zinc-500 gap-4 select-none">
-            <div className="w-20 h-20 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center mb-2 shadow-2xl">
-              <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-600">
-                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"></path>
-                <polyline points="14 2 14 8 20 8"></polyline>
-                <line x1="16" y1="13" x2="8" y2="13"></line>
-                <line x1="16" y1="17" x2="8" y2="17"></line>
-                <line x1="10" y1="9" x2="8" y2="9"></line>
-              </svg>
-            </div>
-            <p className="text-lg font-medium text-zinc-400">Select a file</p>
-            <p className="text-sm text-zinc-600 max-w-[250px] text-center leading-relaxed">Choose a file from the sidebar to open the SynQ collaborative editor.</p>
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--bg)] text-[var(--muted)] gap-3 select-none">
+            <FileCode2 size={28} className="text-[var(--muted)] opacity-60" />
+            <p className="text-[14px] font-medium text-[var(--text)]">Select a file</p>
+            <p className="text-[12px] text-[var(--muted)] max-w-[260px] text-center">
+              Choose a file from the explorer to start editing.
+            </p>
           </div>
         ) : (
           <Editor
@@ -278,7 +287,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             theme="vs-dark"
             options={{
               fontSize: 14,
-              fontFamily: '"Fira Code", "JetBrains Mono", Menlo, Monaco, Consolas, "Courier New", monospace',
+              fontFamily: 'var(--font-jetbrains-mono), monospace',
               fontLigatures: true,
               lineHeight: 1.6,
               minimap: { enabled: false },

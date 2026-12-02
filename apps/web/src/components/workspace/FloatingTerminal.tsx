@@ -170,85 +170,84 @@ export const FloatingTerminal: React.FC<FloatingTerminalProps> = ({ projectId, i
       `}} />
       
       <div 
-        className={`absolute z-30 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`absolute z-30 transition-all duration-200 ${
           !isVisible 
-            ? 'bottom-2 right-2 md:bottom-6 md:right-6 w-auto h-auto opacity-100 scale-100 translate-y-0 rounded-full cursor-pointer hover:scale-105 active:scale-95 shadow-[0_8px_30px_rgb(0,0,0,0.5)]'
+            ? 'bottom-3 right-3 w-auto h-auto rounded cursor-pointer'
             : isMaximized 
-              ? 'inset-2 md:inset-4 md:left-[304px] lg:inset-6 lg:left-[344px] w-auto h-auto opacity-100 scale-100 translate-y-0 bg-[#0a0a0c]/80 backdrop-blur-3xl border border-white/10 rounded-xl shadow-2xl flex flex-col' 
-              : 'bottom-2 right-2 md:bottom-6 md:right-6 w-[calc(100vw-1rem)] md:w-[550px] h-[300px] md:h-[360px] max-w-full opacity-100 scale-100 translate-y-0 bg-[#0a0a0c]/80 backdrop-blur-3xl border border-white/10 rounded-xl shadow-2xl flex flex-col'
+              ? 'inset-3 md:left-[260px] w-auto h-auto bg-[var(--panel)] border border-[var(--border)] rounded-md flex flex-col' 
+              : 'bottom-3 right-3 w-[calc(100vw-1.5rem)] md:w-[540px] h-[280px] md:h-[320px] max-w-full bg-[var(--panel)] border border-[var(--border)] rounded-md flex flex-col'
         }`}
         onClick={() => {
           if (!isVisible && onClose) {
-             // We hijack onClose to act as a toggle from the parent state
-             // But actually, the parent passes onClose={() => setIsTerminalVisible(false)}
-             // Wait, if it's minimized, we need to tell the parent to SHOW it.
-             // We'll dispatch a custom event since we don't have an onOpen prop, or just use the existing inject event trick.
              window.dispatchEvent(new CustomEvent('inject-terminal-command', { detail: '' }));
           }
         }}
       >
         {/* Minimized Pill View */}
         {!isVisible && (
-          <div className="flex items-center gap-2 px-4 py-2 bg-[#0a0a0c] border border-white/10 rounded-full shrink-0">
-            <Terminal size={14} className={status === 'connected' ? 'text-emerald-400' : 'text-zinc-400'} />
-            <span className="text-xs font-medium text-zinc-300 uppercase tracking-widest leading-none">Console</span>
-            <div className={`w-2 h-2 rounded-full ${status === 'connected' ? 'bg-emerald-500 animate-pulse' : status === 'connecting' || status === 'reconnecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'}`} />
+          <div className="flex items-center gap-2 px-3 py-1.5 bg-[var(--panel)] border border-[var(--border)] rounded text-[12px] font-medium text-[var(--text)] hover:border-[var(--accent)]">
+            <Terminal size={13} className={status === 'connected' ? 'text-[var(--accent)]' : 'text-[var(--muted)]'} />
+            <span>Console</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${status === 'connected' ? 'bg-[var(--accent)]' : status === 'connecting' || status === 'reconnecting' ? 'bg-[var(--warning)] animate-pulse' : 'bg-[var(--danger)]'}`} />
           </div>
         )}
 
         {/* Terminal Header (Full View) */}
         {isVisible && (
-          <div className="h-10 flex items-center justify-between px-4 border-b border-white/10 bg-white/[0.04] shrink-0">
+          <div className="h-9 flex items-center justify-between px-3 border-b border-[var(--border)] bg-[var(--raised)] shrink-0">
           <div className="flex items-center gap-2">
-            <Terminal size={14} className="text-zinc-400" />
-            <span className="text-xs font-medium text-zinc-300 uppercase tracking-widest leading-none">Container Shell</span>
+            <Terminal size={13} className="text-[var(--muted)]" />
+            <span className="text-[12px] font-medium text-[var(--text)]">Console</span>
           </div>
-          <div className="flex items-center gap-4">
-            {/* Status Indicator */}
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/40 border border-white/5 text-[10px] font-mono leading-none">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 text-[12px] font-mono text-[var(--muted)]">
                {status === 'connected' ? (
                   <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <span className="text-emerald-500/80 uppercase tracking-widest mt-0.5">ACTIVE</span>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+                    <span>active</span>
                   </>
                ) : status === 'reconnecting' ? (
                   <>
-                    <Loader2 size={10} className="text-amber-400 animate-spin" />
-                    <span className="text-amber-400/90 uppercase tracking-widest mt-0.5">RECONNECTING</span>
+                    <Loader2 size={11} className="text-[var(--warning)] animate-spin" />
+                    <span>reconnecting</span>
                   </>
                ) : status === 'connecting' ? (
                   <>
-                    <Loader2 size={10} className="text-yellow-500 animate-spin" />
-                    <span className="text-yellow-500/80 uppercase tracking-widest mt-0.5">CONNECTING</span>
+                    <Loader2 size={11} className="text-[var(--warning)] animate-spin" />
+                    <span>connecting</span>
                   </>
                ) : (
                   <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-500"></span>
-                    <span className="text-red-500/80 uppercase tracking-widest mt-0.5">DISCONNECTED</span>
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--danger)]"></span>
+                    <span>disconnected</span>
                   </>
                )}
             </div>
             
             <button 
+              type="button"
               onClick={() => setIsMaximized(!isMaximized)} 
-              className="text-zinc-500 hover:text-white transition-colors"
-              title={isMaximized ? "Restore Size" : "Maximize Terminal"}
+              className="p-1 rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+              title={isMaximized ? "Restore Size" : "Maximize Console"}
+              aria-label={isMaximized ? "Restore Size" : "Maximize Console"}
             >
               {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
             </button>
             <button 
+              type="button"
               onClick={onClose}
-              className="text-zinc-500 hover:text-white transition-colors"
-              title="Close Terminal"
+              className="p-1 rounded text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+              title="Collapse Console"
+              aria-label="Collapse Console"
             >
-              <X size={15} />
+              <X size={14} />
             </button>
           </div>
         </div>
         )}
         
         {/* Terminal Content Box */}
-        <div className={`flex-1 p-2 pl-3 bg-[#050505]/40 relative overflow-hidden ${!isVisible ? 'hidden' : ''}`}>
+        <div className={`flex-1 p-2 pl-3 bg-[var(--bg)] relative overflow-hidden ${!isVisible ? 'hidden' : ''}`}>
            <div ref={containerRef} className="w-full h-full" />
         </div>
       </div>
