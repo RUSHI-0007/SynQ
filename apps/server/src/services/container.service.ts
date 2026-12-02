@@ -1,38 +1,50 @@
-import { Sandbox } from 'e2b';
 import { ContainerConfig, FrameworkTemplate } from '@hackathon/shared-types';
 import { supabase } from '../lib/supabase';
+import { projectCache } from './project-cache';
+import {
+  getSandboxProvider,
+  SANDBOX_TIMEOUT_MS,
+  SandboxInstance,
+  WORKSPACE_ROOT,
+} from './sandbox';
 
 // ─── Private Helpers ─────────────────────────────────────────────────────────
 
 /**
- * Execute a shell command inside a running E2B sandbox at /workspace.
+ * Execute a shell command inside a running sandbox at /workspace.
  */
-async function execShell(sandbox: Sandbox, shellCmd: string): Promise<void> {
+async function execShell(sandbox: SandboxInstance, shellCmd: string): Promise<void> {
   console.log(`[Sandbox] Executing: ${shellCmd}`);
-  const result = await sandbox.commands.run(shellCmd, { cwd: '/workspace' });
-  if (result.error) {
-    console.error(`[Sandbox] Error: ${String(result.error)}`);
-    throw result.error;
+  const result = await sandbox.exec(shellCmd, { cwd: WORKSPACE_ROOT });
+  if (result.exitCode !== 0 || result.error) {
+    const errMsg = result.error || result.stderr || `Exit code ${result.exitCode}`;
+    console.error(`[Sandbox] Error: ${errMsg}`);
+    throw new Error(errMsg);
   }
 }
 
 /**
  * Write a UTF-8 file into /workspace inside the sandbox.
- * Automatically creates parent directories as needed.
  */
 async function writeWorkspaceFile(
-  sandbox: Sandbox,
+  sandbox: SandboxInstance,
   relativePath: string,
   content: string
 ): Promise<void> {
-  const fullPath = `/workspace/${relativePath}`;
-  const dir = fullPath.substring(0, fullPath.lastIndexOf('/'));
+  await sandbox.writeFile(relativePath, content);
+}
 
-  if (dir && dir !== '/workspace' && dir !== '/') {
-    await execShell(sandbox, `mkdir -p "${dir}"`);
+export function getDefaultPreviewPort(templateId?: string | null): number {
+  switch (templateId) {
+    case 'PYTHON_FASTAPI':
+      return 8000;
+    case 'GO_MODULE':
+      return 8080;
+    case 'VANILLA_VITE':
+      return 5173;
+    default:
+      return 3000;
   }
-
-  await sandbox.files.write(fullPath, content);
 }
 
 // ─── Template Content Strings ─────────────────────────────────────────────────
@@ -271,33 +283,32 @@ cargo run
 // ─── Per-Template Scaffold Logic ──────────────────────────────────────────────
 
 async function scaffoldTemplate(
-  sandbox: Sandbox,
+  sandbox: SandboxInstance,
   templateId: FrameworkTemplate,
   _projectId: string
 ): Promise<void> {
-
-  // E2B base images use Ubuntu/Debian so we use apt-get.
-  // We first ensure /workspace exists.
   await execShell(sandbox, 'mkdir -p /workspace');
 
   switch (templateId) {
     case 'NEXTJS_TAILWIND': {
       console.log('[Scaffolder] → Next.js + Tailwind…');
-      await execShell(sandbox,
+      await execShell(
+        sandbox,
         `sudo apt-get update -qq && sudo apt-get install -y -qq git && ` +
-        `npx --yes create-next-app@latest . ` +
-        `--typescript --tailwind --eslint --app --no-src-dir --import-alias "@/*" --use-npm`
+          `npx --yes create-next-app@latest . ` +
+          `--typescript --tailwind --eslint --app --no-src-dir --import-alias "@/*" --use-npm`
       );
       break;
     }
 
     case 'VANILLA_VITE': {
       console.log('[Scaffolder] → Vite + React + TypeScript…');
-      await execShell(sandbox,
+      await execShell(
+        sandbox,
         'npm create vite@latest _synq_tmp -- --template react-ts && ' +
-        'cp -a _synq_tmp/. . && ' +
-        'rm -rf _synq_tmp && ' +
-        'npm install'
+          'cp -a _synq_tmp/. . && ' +
+          'rm -rf _synq_tmp && ' +
+          'npm install'
       );
       break;
     }
@@ -320,14 +331,20 @@ async function scaffoldTemplate(
 
     case 'RUST_CARGO': {
       console.log('[Scaffolder] → Rust + Cargo…');
-      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq cargo && cargo init .');
+      await execShell(
+        sandbox,
+        'sudo apt-get update -qq && sudo apt-get install -y -qq cargo && cargo init .'
+      );
       await writeWorkspaceFile(sandbox, 'README.md', RUST_README);
       break;
     }
 
     case 'GO_MODULE': {
       console.log('[Scaffolder] → Go Module…');
-      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq golang && go mod init synq-sandbox');
+      await execShell(
+        sandbox,
+        'sudo apt-get update -qq && sudo apt-get install -y -qq golang && go mod init synq-sandbox'
+      );
       await writeWorkspaceFile(sandbox, 'main.go', GO_MAIN);
       await writeWorkspaceFile(sandbox, 'README.md', GO_README);
       break;
@@ -335,9 +352,10 @@ async function scaffoldTemplate(
 
     case 'CPP_CMAKE': {
       console.log('[Scaffolder] → C++ + CMake…');
-      await execShell(sandbox,
+      await execShell(
+        sandbox,
         'sudo apt-get update -qq && sudo apt-get install -y -qq cmake make g++ 2>/dev/null; ' +
-        'mkdir -p /workspace/src /workspace/build'
+          'mkdir -p /workspace/src /workspace/build'
       );
       await writeWorkspaceFile(sandbox, 'CMakeLists.txt', CPP_CMAKE_LISTS);
       await writeWorkspaceFile(sandbox, 'src/main.cpp', CPP_MAIN);
@@ -347,7 +365,10 @@ async function scaffoldTemplate(
 
     case 'C_MAKE': {
       console.log('[Scaffolder] → C + Makefile…');
-      await execShell(sandbox, 'sudo apt-get update -qq && sudo apt-get install -y -qq make gcc 2>/dev/null');
+      await execShell(
+        sandbox,
+        'sudo apt-get update -qq && sudo apt-get install -y -qq make gcc 2>/dev/null'
+      );
       await writeWorkspaceFile(sandbox, 'main.c', C_MAIN);
       await writeWorkspaceFile(sandbox, 'Makefile', C_MAKEFILE);
       await writeWorkspaceFile(sandbox, 'README.md', C_README);
@@ -367,21 +388,21 @@ async function scaffoldTemplate(
 // ─── Public Service ───────────────────────────────────────────────────────────
 
 export class ContainerService {
-  /**
-   * Spawns an E2B Sandbox, and scaffolds the chosen framework template.
-   */
-  static async createProjectContainer(
+  private static async provisionSandbox(
     templateId: FrameworkTemplate,
     projectId: string
   ): Promise<ContainerConfig> {
+    const provider = getSandboxProvider();
+    console.log(`[Scaffolder] Creating sandbox via ${provider.name} for project ${projectId}…`);
 
-    console.log(`[Scaffolder] Creating E2B Sandbox for project ${projectId}…`);
+    const sandbox = await provider.createSandbox({
+      projectId,
+      timeoutMs: SANDBOX_TIMEOUT_MS,
+    });
 
-    const sandbox = await Sandbox.create({ metadata: { projectId } });
-    
     console.log(`[Scaffolder] Sandbox ${sandbox.sandboxId} started.`);
 
-    // Check if a backup already exists in Supabase Storage (resumed project)
+    // Check if a backup already exists in Supabase Storage (resumed or recovered project)
     const { data: backupCheck } = await supabase.storage
       .from('workspaces')
       .list(projectId, { search: 'backup.tar' });
@@ -394,60 +415,145 @@ export class ContainerService {
       await scaffoldTemplate(sandbox, templateId, projectId);
     }
 
-    // Mark project as active in DB
-    await supabase.from('projects').update({ status: 'active' }).eq('id', projectId);
+    const port = getDefaultPreviewPort(templateId);
+    const previewUrl = sandbox.getPreviewUrl(port);
 
-    // E2B Preview URL - usually on port 3000 for web templates
-    const previewUrl = `https://${sandbox.getHost(3000)}`;
+    const cached = projectCache.get(projectId);
+    if (cached) {
+      projectCache.set(projectId, {
+        ...cached,
+        status: 'active',
+        sandboxId: sandbox.sandboxId,
+        previewUrl,
+      });
+    }
 
-    // Store previewUrl on the project record so any collaborator can load it
-    await supabase
+    // Persist active status, sandbox_id, and previewUrl on the project row
+    const { error: dbErr } = await supabase
       .from('projects')
-      .update({ previewurl: previewUrl })
+      .update({
+        status: 'active',
+        sandbox_id: sandbox.sandboxId,
+        previewUrl,
+      })
       .eq('id', projectId);
+
+    if (dbErr) {
+      console.warn(`[Scaffolder] Failed to update project row for ${projectId}:`, dbErr.message);
+    }
 
     return {
       projectId,
       containerId: sandbox.sandboxId,
-      port: 3000,
+      port,
       previewUrl,
       status: 'running',
       platform: 'linux/amd64',
-      workspacePath: '/workspace',
+      workspacePath: WORKSPACE_ROOT,
     };
   }
 
-  static async stopContainer(sandboxId: string): Promise<void> {
-    const sandbox = await Sandbox.connect(sandboxId);
-    await sandbox.kill();
+  /**
+   * Spawns a Sandbox and scaffolds the chosen framework template (or restores backup).
+   */
+  static async createProjectContainer(
+    templateId: FrameworkTemplate,
+    projectId: string
+  ): Promise<ContainerConfig> {
+    const provider = getSandboxProvider();
+    let resultConfig!: ContainerConfig;
+
+    const provisionPromise = ContainerService.provisionSandbox(templateId, projectId).then(
+      (cfg) => {
+        resultConfig = cfg;
+      }
+    );
+
+    provider.markProvisioning(projectId, provisionPromise);
+    await provisionPromise;
+    return resultConfig;
+  }
+
+  /**
+   * Automatically recreates and restores an expired project sandbox.
+   */
+  static async recoverProjectSandbox(projectId: string): Promise<void> {
+    let templateId: FrameworkTemplate = 'NODE_BLANK';
+
+    const cached = projectCache.get(projectId);
+    if (cached?.templateId) {
+      templateId = cached.templateId as FrameworkTemplate;
+    } else {
+      try {
+        const { data } = await supabase
+          .from('projects')
+          .select('*')
+          .eq('id', projectId)
+          .maybeSingle();
+        const rawTemplate = data?.templateId || data?.templateid;
+        if (rawTemplate) {
+          templateId = rawTemplate as FrameworkTemplate;
+        }
+      } catch {
+        // Fallback to NODE_BLANK
+      }
+    }
+
+    await ContainerService.provisionSandbox(templateId, projectId);
+  }
+
+  static async getPreviewUrl(
+    projectId: string,
+    port?: number
+  ): Promise<{ previewUrl: string; port: number }> {
+    const sandbox = await getSandboxProvider().getSandbox(projectId);
+
+    let resolvedPort = port;
+    if (!resolvedPort) {
+      const cached = projectCache.get(projectId);
+      let templateId = cached?.templateId;
+      if (!templateId) {
+        const { data } = await supabase
+          .from('projects')
+          .select('*')
+          .eq('id', projectId)
+          .maybeSingle();
+        templateId = data?.templateId || data?.templateid;
+      }
+      resolvedPort = getDefaultPreviewPort(templateId);
+    }
+
+    return {
+      previewUrl: sandbox.getPreviewUrl(resolvedPort),
+      port: resolvedPort,
+    };
+  }
+
+  static async stopContainer(sandboxId: string, projectId = ''): Promise<void> {
+    await getSandboxProvider().destroySandbox(projectId, sandboxId);
+  }
+
+  static async destroyProjectSandbox(projectId: string): Promise<void> {
+    await getSandboxProvider().destroySandbox(projectId);
   }
 
   /**
    * Downloads a project's tarball from Supabase Storage and extracts it
-   * into the running E2B sandbox.
+   * into the running sandbox.
    */
-  static async restoreWorkspace(projectId: string, sandbox: Sandbox): Promise<void> {
+  static async restoreWorkspace(projectId: string, sandbox: SandboxInstance): Promise<void> {
     try {
       const backupPath = `${projectId}/backup.tar`;
-      const { data, error } = await supabase.storage
-        .from('workspaces')
-        .download(backupPath);
+      const { data, error } = await supabase.storage.from('workspaces').download(backupPath);
 
       if (error || !data) {
         throw new Error(`Failed to download backup: ${error?.message || 'No data'}`);
       }
 
       const arrayBuffer = await data.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
 
-      // Write tarball to a temporary path
-      await sandbox.files.write('/tmp/backup.tar', arrayBuffer as any);
-      
-      // Extract into root (tar was created with /workspace path inside it)
-      await sandbox.commands.run('tar -xf /tmp/backup.tar -C /');
-      
-      // Clean up tarball
-      await sandbox.commands.run('rm /tmp/backup.tar');
+      await sandbox.writeRawFile('/tmp/backup.tar', arrayBuffer);
+      await execShell(sandbox, 'tar -xf /tmp/backup.tar -C / && rm -f /tmp/backup.tar');
 
       console.log(`[Scaffolder] Successfully restored workspace from Supabase for ${projectId}`);
     } catch (err) {
@@ -456,3 +562,9 @@ export class ContainerService {
     }
   }
 }
+
+// Register recovery handler on the active sandbox provider so expired sandboxes
+// recover cleanly into an "environment reconnecting" state.
+getSandboxProvider().registerRecoveryHandler((projectId) =>
+  ContainerService.recoverProjectSandbox(projectId)
+);

@@ -5,7 +5,7 @@ const router = Router();
 
 /**
  * GET /api/fs/:projectId/tree
- * Returns the full nested file tree of the project's Docker workspace.
+ * Returns the full nested file tree of the project's /workspace.
  */
 router.get('/:projectId/tree', async (req, res, next) => {
   try {
@@ -18,8 +18,10 @@ router.get('/:projectId/tree', async (req, res, next) => {
     const tree = await FsService.getTree(projectId);
     res.json(tree);
   } catch (err) {
-    // Surface container-not-running errors as 404, not 500
-    if (err instanceof Error && (err.message.includes('not running') || err.message.includes('No running container'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('not running') || err.message.includes('No running container'))
+    ) {
       res.status(404).json({ error: err.message });
       return;
     }
@@ -34,7 +36,7 @@ router.get('/:projectId/tree', async (req, res, next) => {
 router.get('/:projectId/file', async (req, res, next) => {
   try {
     const { projectId } = req.params;
-    const filePath = req.query['path'];
+    const filePath = (req.query['path'] ?? req.query['filePath']) as string | undefined;
 
     if (!projectId) {
       res.status(400).json({ error: 'projectId is required' });

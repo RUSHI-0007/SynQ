@@ -34,6 +34,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
 
   const [fileTree, setFileTree] = useState<FileNode[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Teammates state
@@ -72,9 +73,19 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({ error: res.statusText }));
+        if (
+          res.status === 503 ||
+          body?.status === 'reconnecting' ||
+          body?.code === 'ENVIRONMENT_RECONNECTING'
+        ) {
+          setReconnecting(true);
+          setError(null);
+          return;
+        }
         throw new Error(body.error || `Failed to fetch files (${res.status})`);
       }
       const data = await res.json();
+      setReconnecting(false);
       setFileTree(buildFileTree(data.paths as string[]));
       setError(null);
     } catch (err) {
@@ -200,20 +211,27 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
           </div>
         )}
 
-        {isLoading && (
+        {reconnecting && (
+          <div className="flex items-center gap-2 px-2 text-amber-400/90 text-xs font-mono animate-pulse">
+            <Loader2 size={14} className="animate-spin" />
+            <span>Environment reconnecting...</span>
+          </div>
+        )}
+
+        {!reconnecting && isLoading && (
           <div className="flex items-center gap-2 px-2 text-zinc-500 text-sm animate-pulse">
             <Loader2 size={14} className="animate-spin" />
             <span>Scanning container...</span>
           </div>
         )}
 
-        {!isLoading && error && (
+        {!reconnecting && !isLoading && error && (
           <div className="px-2 text-red-400/80 text-xs leading-relaxed">
             ⚠ {error}
           </div>
         )}
 
-        {!isLoading && !error && (
+        {!reconnecting && !isLoading && !error && (
           <div className="flex flex-col gap-0.5 text-sm text-zinc-300">
             {fileTree.map((node) => (
               <FileTreeNode

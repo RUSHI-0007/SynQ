@@ -3,7 +3,7 @@ export interface ContainerConfig {
   containerId: string;
   port: number;
   previewUrl?: string;  // Public URL where the container's app is accessible
-  status: 'starting' | 'running' | 'stopped' | 'error';
+  status: 'starting' | 'running' | 'reconnecting' | 'stopped' | 'error';
   platform: 'linux/amd64' | 'linux/arm64';
   workspacePath: string;
 }

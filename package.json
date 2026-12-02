@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "turbo run dev --parallel",
     "build": "turbo run build",
+    "build:server": "npm --workspace=@hackathon/server run type-check && npm --workspace=@hackathon/server run build",
+    "start": "npm --workspace=@hackathon/server run start",
     "lint": "turbo run lint",
     "type-check": "turbo run type-check",
     "clean": "turbo run clean && rm -rf node_modules"

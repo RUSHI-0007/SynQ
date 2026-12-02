@@ -8,6 +8,8 @@ import { useTeammates } from "@/features/ide/useTeammates";
 import { useConsensus } from "@/features/merge/useConsensus";
 import { VoiceRoom } from "@/features/voice/VoiceRoom";
 import { InviteButton } from "@/features/projects/InviteButton";
+import { PresenceAvatars } from "@/components/presence/PresenceAvatars";
+import type { CollabConnectionStatus, PresenceParticipant } from "@/lib/collab";
 import { FileNode } from "@hackathon/shared-types";
 import { useRouter } from "next/navigation";
 import "@/app/redesign/redesign.css";
@@ -55,24 +57,54 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
   const userName = user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : user?.username || 'Anonymous';
   const livekitUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || '';
 
-  // Preview URL — fetched from the project record (set by the backend when scaffolding)
+  // Preview URL — E2B host URL for the active sandbox port
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewPort, setPreviewPort] = useState<string>('3000');
+  const [previewKey, setPreviewKey] = useState<number>(0);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const token = await getToken();
-        const { getApiUrl, getApiHeaders } = await import('@/lib/api-client');
-        const res = await fetch(getApiUrl(`api/projects/${params.id}`), { headers: getApiHeaders(token) });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.previewUrl || data.previewurl) setPreviewUrl(data.previewUrl || data.previewurl);
+  const fetchPreviewUrl = React.useCallback(async (portOverride?: number) => {
+    try {
+      const token = await getToken();
+      const { getApiUrl, getApiHeaders } = await import('@/lib/api-client');
+      const query = portOverride ? `?port=${portOverride}` : '';
+      const previewRes = await fetch(getApiUrl(`api/containers/${params.id}/preview${query}`), {
+        headers: getApiHeaders(token),
+      });
+      if (previewRes.ok) {
+        const previewData = await previewRes.json();
+        if (previewData.previewUrl) {
+          setPreviewUrl(previewData.previewUrl);
+          if (previewData.port) setPreviewPort(String(previewData.port));
+          return;
         }
-      } catch { /* silent — preview just stays hidden */ }
-    })();
+      }
+
+      const res = await fetch(getApiUrl(`api/projects/${params.id}`), { headers: getApiHeaders(token) });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.previewUrl || data.previewurl) setPreviewUrl(data.previewUrl || data.previewurl);
+      }
+    } catch { /* silent — preview just stays hidden until sandbox is ready */ }
   }, [params.id, getToken]);
 
-  const { tree, activeFile, activeContent, openFile, loading, treeLoading, createFile, deleteFile, renameFile } = useFileSystem(params.id);
+  useEffect(() => {
+    fetchPreviewUrl();
+  }, [fetchPreviewUrl]);
+
+  const { tree, activeFile, activeContent, contentVersion, openFile, loading, treeLoading, reconnecting, createFile, deleteFile, renameFile } = useFileSystem(params.id);
+
+  // Refresh preview URL once environment finishes booting/reconnecting
+  const wasReconnectingRef = React.useRef(false);
+  useEffect(() => {
+    if (reconnecting) {
+      wasReconnectingRef.current = true;
+      return;
+    }
+    if (wasReconnectingRef.current || !previewUrl) {
+      wasReconnectingRef.current = false;
+      fetchPreviewUrl();
+    }
+  }, [reconnecting, previewUrl, fetchPreviewUrl]);
   const { teammates } = useTeammates(params.id);
   const { proposeMerge, loading: isProposing } = useConsensus(params.id);
 
@@ -92,6 +124,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set(["src", "app"]));
   const [aiOpen, setAiOpen] = useState(false);
   const [activePresence, setActivePresence] = useState<any[]>([]);
+  const [collabStatus, setCollabStatus] = useState<CollabConnectionStatus>('connecting');
   
   // File Operations State
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -114,10 +147,23 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
     submitting: boolean;
   }>({ open: false, owner: 'rushi-codehub', repo: 'hackathon-demo-repo', submitting: false });
   
-  // AI Mock State
+  // AI Chat State
   const [aiTyping, setAiTyping] = useState(false);
   const [aiInput, setAiInput] = useState("");
-  const [aiMessages, setAiMessages] = useState([
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiMessages, setAiMessages] = useState<Array<{
+    id: string;
+    sender: string;
+    senderInitials: string;
+    time: string;
+    content: string;
+    reasoning: boolean;
+    diff: boolean;
+    isUser: boolean;
+    role?: 'user' | 'ai';
+    isError?: boolean;
+    actions?: Array<{ type: 'exec' | 'reload'; tool?: string; path: string }>;
+  }>>([
     {
       id: "1",
       sender: "SYNQ AI",
@@ -137,13 +183,22 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
     }
   }, [activeFile, openTabs]);
 
-  // Listen for Monaco Yjs Presence
+  // Listen for Monaco Yjs Presence and connection status
   useEffect(() => {
     const handlePresence = (e: any) => {
       setActivePresence(e.detail || []);
     };
+    const handleCollabStatus = (e: any) => {
+      if (e.detail?.status) {
+        setCollabStatus(e.detail.status);
+      }
+    };
     window.addEventListener('ide-presence', handlePresence);
-    return () => window.removeEventListener('ide-presence', handlePresence);
+    window.addEventListener('ide-collab-status', handleCollabStatus);
+    return () => {
+      window.removeEventListener('ide-presence', handlePresence);
+      window.removeEventListener('ide-collab-status', handleCollabStatus);
+    };
   }, []);
 
   const showToast = (msg: string) => {
@@ -247,12 +302,12 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
   };
 
   const handleAISend = async () => {
-    if (!aiInput.trim()) return;
-    
+    if (!aiInput.trim() || aiTyping) return;
+
     const userMessageContent = aiInput.trim();
     setAiInput("");
+    setAiError(null);
 
-    // 1. Add User Message
     const newUserMessage = {
       id: Date.now().toString(),
       sender: "You",
@@ -262,16 +317,24 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       reasoning: false,
       diff: false,
       isUser: true,
-      role: 'user'
+      role: 'user' as const
     };
-    
+
+    const historyForRequest = [
+      ...aiMessages.filter(m => !m.isError),
+      newUserMessage,
+    ];
+
     setAiMessages(prev => [...prev, newUserMessage]);
     setAiTyping(true);
+
+    const aiMessageId = (Date.now() + 1).toString();
+    let createdAiMessage = false;
 
     try {
       const token = await getToken();
       const { getApiUrl, getApiHeaders } = await import('@/lib/api-client');
-      
+
       const res = await fetch(getApiUrl(`api/ai/chat`), {
         method: 'POST',
         headers: {
@@ -279,7 +342,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          messages: [...aiMessages, newUserMessage],
+          messages: historyForRequest,
           context: {
             projectId: params.id,
             activeFile,
@@ -289,12 +352,25 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
         })
       });
 
+      if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        let errorMsg = `SYNQ AI request failed (${res.status})`;
+        if (contentType.includes('application/json')) {
+          const errBody = await res.json().catch(() => null);
+          errorMsg = errBody?.error?.message || errBody?.error || errorMsg;
+        } else {
+          const errText = await res.text().catch(() => '');
+          if (errText.trim()) {
+            errorMsg = errText.trim().slice(0, 240);
+          }
+        }
+        throw new Error(errorMsg);
+      }
+
       if (!res.body) throw new Error("No ReadableStream available");
 
       setAiTyping(false);
-      
-      // 2. Add empty AI Message to be streamed into
-      const aiMessageId = (Date.now() + 1).toString();
+
       setAiMessages(prev => [
         ...prev,
         {
@@ -306,71 +382,128 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
           reasoning: false,
           diff: false,
           isUser: false,
-          role: 'ai'
+          role: 'ai',
+          actions: []
         }
       ]);
+      createdAiMessage = true;
 
-      // 3. Read the Server-Sent Events stream
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let done = false;
+      let sseBuffer = "";
       let streamedResponse = "";
+      let streamError: string | null = null;
+      const toolActions: Array<{ type: 'exec' | 'reload'; tool?: string; path: string }> = [];
+
+      const handleEventBlock = (block: string) => {
+        const dataLines = block
+          .split(/\r?\n/)
+          .filter(l => l.startsWith('data: '))
+          .map(l => l.slice(6));
+
+        if (dataLines.length === 0) return;
+        const dataStr = dataLines.join('\n').trim();
+        if (!dataStr) return;
+        if (dataStr === '[DONE]') {
+          done = true;
+          return;
+        }
+
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (parsed.text) {
+            streamedResponse += parsed.text;
+            setAiMessages(prev =>
+              prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
+            );
+          } else if (parsed.action === 'EXEC_START') {
+            toolActions.push({ type: 'exec', tool: parsed.tool, path: parsed.path });
+            setAiMessages(prev =>
+              prev.map(m => m.id === aiMessageId ? { ...m, actions: [...toolActions] } : m)
+            );
+          } else if (parsed.action === 'RELOAD_FILE') {
+            toolActions.push({ type: 'reload', path: parsed.path });
+            setAiMessages(prev =>
+              prev.map(m => m.id === aiMessageId ? { ...m, actions: [...toolActions] } : m)
+            );
+            if (parsed.path && activeFile === parsed.path) {
+              setTimeout(() => { void openFile(parsed.path, true); }, 350);
+            }
+          } else if (parsed.error) {
+            streamError = String(parsed.error);
+            setAiError(streamError);
+            setAiMessages(prev =>
+              prev.map(m =>
+                m.id === aiMessageId
+                  ? {
+                      ...m,
+                      isError: true,
+                      content: streamedResponse
+                        ? `${streamedResponse}\n\nError: ${streamError}`
+                        : streamError!,
+                    }
+                  : m
+              )
+            );
+          }
+        } catch {
+          // Malformed JSON frame ignored
+        }
+      };
 
       while (!done) {
         const { value, done: doneReading } = await reader.read();
         done = doneReading;
         if (value) {
-          const chunk = decoder.decode(value, { stream: true });
-          // chunk could have multiple "data: {...}\n\n"
-          const lines = chunk.split('\n\n');
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              const dataStr = line.replace('data: ', '');
-              if (dataStr === '[DONE]') {
-                done = true;
-                break;
-              }
-              try {
-                const parsed = JSON.parse(dataStr);
-                if (parsed.text) {
-                  streamedResponse += parsed.text;
-                  setAiMessages(prev => 
-                    prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
-                  );
-                } else if (parsed.action === 'EXEC_START') {
-                  streamedResponse += `\n\n<div style="background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.3); padding: 8px 12px; border-radius: 6px; font-size: 0.85em; color: #a5b4fc; display: flex; align-items: center; gap: 8px;">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="animate-spin"><path d="M21 12a9 9 0 11-6.219-8.56"/></svg>
-                    <span>Executing <code>${parsed.tool}</code> on ${parsed.path}...</span>
-                  </div>\n\n`;
-                  setAiMessages(prev => 
-                    prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
-                  );
-                } else if (parsed.action === 'RELOAD_FILE') {
-                  streamedResponse += `<div style="color: #34d399; font-size: 0.85em; margin-bottom: 8px;">✓ Successfully updated <code>${parsed.path}</code></div>`;
-                  setAiMessages(prev => 
-                    prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
-                  );
-                  // Force the editor to reload if they're looking at the file that just changed
-                  if (activeFile === parsed.path) {
-                    // Slight delay to ensure Docker has fully flushed
-                    setTimeout(() => openFile(parsed.path), 500);
-                  }
-                } else if (parsed.error) {
-                  streamedResponse += `\n\n<span style="color: #ff5555">[Stream Error: ${parsed.error}]</span>`;
-                  setAiMessages(prev => 
-                    prev.map(m => m.id === aiMessageId ? { ...m, content: streamedResponse } : m)
-                  );
-                }
-              } catch (e) {
-                // Ignore incomplete JSON chunks (though Express res.write usually drops whole chunks)
-              }
-            }
+          sseBuffer += decoder.decode(value, { stream: true });
+          const frames = sseBuffer.split(/\r?\n\r?\n/);
+          sseBuffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            handleEventBlock(frame);
+            if (done) break;
           }
         }
       }
+
+      if (sseBuffer.trim() && !done) {
+        handleEventBlock(sseBuffer);
+      }
+
+      if (!streamedResponse && toolActions.length === 0 && !streamError) {
+        const fallbackErr = 'No response returned by SYNQ AI. Check backend logs and GEMINI_API_KEY.';
+        setAiError(fallbackErr);
+        setAiMessages(prev =>
+          prev.map(m => m.id === aiMessageId ? { ...m, isError: true, content: fallbackErr } : m)
+        );
+      }
     } catch (err) {
+      const errMessage = err instanceof Error ? err.message : 'AI request failed';
       console.error('AI Request Failed:', err);
       setAiTyping(false);
+      setAiError(errMessage);
+      setAiMessages(prev => {
+        if (createdAiMessage) {
+          return prev.map(m =>
+            m.id === aiMessageId ? { ...m, isError: true, content: errMessage } : m
+          );
+        }
+        return [
+          ...prev,
+          {
+            id: aiMessageId,
+            sender: "SYNQ AI",
+            senderInitials: "S",
+            time: "just now",
+            content: errMessage,
+            reasoning: false,
+            diff: false,
+            isUser: false,
+            role: 'ai',
+            isError: true,
+          }
+        ];
+      });
     }
   };
 
@@ -542,16 +675,69 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
           <button className={`mode-btn ${currentMode === 'code' ? 'active' : ''}`} onClick={() => setCurrentMode('code')}>Code</button>
         </div>
         <div className="tl-right">
-          <div className="team-stack mr-2 hidden lg:flex">
-            {sortedTeammates.slice(0, 3).map(t => {
-              const isMe = user?.id === t.id;
+          {reconnecting && (
+            <div className="mr-2 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-mono flex items-center gap-1.5 shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              Environment reconnecting...
+            </div>
+          )}
+          <div className="team-stack mr-2 hidden lg:flex items-center gap-2">
+            {(() => {
+              const liveParticipants: PresenceParticipant[] = [];
+              const seenKeys = new Set<string>();
+
+              sortedTeammates.forEach((t, idx) => {
+                const isMe = user?.id === t.id;
+                const liveMatch = activePresence.find(
+                  p => p.user?.id === t.id || (p.user?.name && p.user.name === t.name)
+                );
+                if (isMe || liveMatch) {
+                  seenKeys.add(t.id);
+                  liveParticipants.push({
+                    clientId: idx + 1,
+                    id: t.id,
+                    name: t.name,
+                    color: liveMatch?.user?.color || '#3fb950',
+                    avatarUrl: t.avatarUrl,
+                    activeFile: liveMatch?.activeFile,
+                    isLocal: isMe,
+                  });
+                }
+              });
+
+              activePresence.forEach((p, idx) => {
+                const key = p.user?.id || p.user?.name;
+                if (p.user?.name && key && !seenKeys.has(key)) {
+                  seenKeys.add(key);
+                  liveParticipants.push({
+                    clientId: 1000 + idx,
+                    id: p.user?.id,
+                    name: p.user.name,
+                    color: p.user.color || '#58a6ff',
+                    avatarUrl: p.user.avatarUrl,
+                    activeFile: p.activeFile,
+                  });
+                }
+              });
+
+              if (liveParticipants.length > 0) {
+                return <PresenceAvatars participants={liveParticipants} maxVisible={4} />;
+              }
+
               return (
-                <div key={t.id} className="t-av online border border-white/10" style={{ backgroundImage: `url(${t.avatarUrl})`, backgroundSize: 'cover' }} title={t.name + (isMe ? ' (You)' : '')} />
+                <>
+                  {sortedTeammates.slice(0, 3).map(t => {
+                    const isMe = user?.id === t.id;
+                    return (
+                      <div key={t.id} className="t-av online border border-white/10" style={{ backgroundImage: `url(${t.avatarUrl})`, backgroundSize: 'cover' }} title={t.name + (isMe ? ' (You)' : '')} />
+                    );
+                  })}
+                  {sortedTeammates.length > 3 && (
+                    <div className="t-av" style={{ background: "var(--bg-elevated)", color: "var(--text-2)", fontSize: 9, fontWeight: 600, border: "1px solid var(--border)" }} title={`${sortedTeammates.length - 3} more`}>+{sortedTeammates.length - 3}</div>
+                  )}
+                </>
               );
-            })}
-            {sortedTeammates.length > 3 && (
-              <div className="t-av" style={{ background: "var(--bg-elevated)", color: "var(--text-2)", fontSize: 9, fontWeight: 600, border: "1px solid var(--border)" }} title={`${sortedTeammates.length - 3} more`}>+{sortedTeammates.length - 3}</div>
-            )}
+            })()}
           </div>
           <button className="vote-chip mr-2 shrink-0" onClick={handleProposeMerge} disabled={isProposing}>
             <div className="v-pulse"></div>
@@ -614,7 +800,11 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                     />
                   </div>
                 )}
-                {treeLoading ? (
+                {reconnecting ? (
+                  <div className="p-4 text-xs text-amber-400/90 font-mono animate-pulse">
+                    Environment reconnecting...
+                  </div>
+                ) : treeLoading ? (
                   <div className="p-4 text-xs text-zinc-500 animate-pulse">Loading container...</div>
                 ) : (
                   renderNodes(tree, 0)
@@ -824,6 +1014,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               projectId={params.id}
               currentUser={user}
               initialContent={activeContent}
+              contentVersion={contentVersion}
             />
             {loading && (
                <div className="absolute inset-0 bg-[#050505]/50 backdrop-blur-sm z-10 flex items-center justify-center">
@@ -843,15 +1034,52 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                     <div className="pv-dot" style={{ background: "#3fb950" }}></div>
                   </div>
                   <div className="pv-url truncate text-xs mx-auto max-w-[200px] sm:max-w-md font-mono text-zinc-400">
-                    {previewUrl || 'waiting for preview server...'}
+                    {reconnecting
+                      ? 'environment reconnecting...'
+                      : previewUrl || 'waiting for preview server...'}
                   </div>
-                  <button className="text-zinc-400 hover:text-white" onClick={() => showToast('Refreshed')}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" /></svg>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <label className="hidden sm:flex items-center gap-1 text-[10px] font-mono text-zinc-500">
+                      Port
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={previewPort}
+                        onChange={(e) => setPreviewPort(e.target.value)}
+                        onBlur={() => {
+                          const p = Number(previewPort);
+                          if (Number.isInteger(p) && p >= 1 && p <= 65535) fetchPreviewUrl(p);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const p = Number(previewPort);
+                            if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+                              fetchPreviewUrl(p);
+                              setPreviewKey((k) => k + 1);
+                            }
+                          }
+                        }}
+                        className="w-14 bg-black/40 border border-white/10 rounded px-1.5 py-0.5 text-xs text-zinc-300 outline-none focus:border-indigo-500/50"
+                      />
+                    </label>
+                    <button
+                      className="text-zinc-400 hover:text-white"
+                      onClick={() => {
+                        const p = Number(previewPort);
+                        fetchPreviewUrl(Number.isInteger(p) && p >= 1 && p <= 65535 ? p : undefined);
+                        setPreviewKey((k) => k + 1);
+                        showToast('Refreshed preview');
+                      }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" /></svg>
+                    </button>
+                  </div>
                 </div>
                 <div className="pv-frame flex-1 bg-zinc-900 border border-t-0 border-white/5 overflow-hidden relative">
                    {previewUrl ? (
                      <iframe
+                       key={`${previewUrl}-${previewKey}`}
                        className="preview-iframe w-full h-full border-0"
                        src={previewUrl}
                        title="Sandbox Preview"
@@ -887,8 +1115,28 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               <div className="st-item st-lang">{activeFile?.split('.').pop()?.toUpperCase() || 'TXT'}</div>
               <div className="st-item">UTF-8</div>
               <div className="st-item">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" /></svg>
-                Yjs Live
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    collabStatus === 'synced' || collabStatus === 'connected'
+                      ? 'bg-emerald-400'
+                      : collabStatus === 'connecting' || collabStatus === 'reconnecting'
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-red-400'
+                  }`}
+                />
+                <span>
+                  {collabStatus === 'synced'
+                    ? 'Yjs Synced'
+                    : collabStatus === 'connected'
+                      ? 'Yjs Connected'
+                      : collabStatus === 'connecting'
+                        ? 'Yjs Connecting...'
+                        : collabStatus === 'reconnecting'
+                          ? 'Yjs Reconnecting...'
+                          : collabStatus === 'auth-error'
+                            ? 'Yjs Auth Expired'
+                            : 'Yjs Disconnected'}
+                </span>
               </div>
             </div>
           </div>
@@ -929,14 +1177,61 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               </div>
             )}
 
+            {aiError && (
+              <div className="flex items-start justify-between gap-2 px-3 py-2.5 rounded-md bg-red-500/10 border border-red-500/30 text-red-300 text-xs leading-relaxed">
+                <span className="break-words">{aiError}</span>
+                <button
+                  type="button"
+                  onClick={() => setAiError(null)}
+                  className="text-red-400 hover:text-red-200 shrink-0 font-bold"
+                  title="Dismiss error"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {aiMessages.map(msg => (
-              <div key={msg.id} className="ai-msg" style={msg.isUser ? { background: 'rgba(88,166,255,.06)', border: '1px solid rgba(88,166,255,.15)' } : {}}>
+              <div
+                key={msg.id}
+                className="ai-msg"
+                style={
+                  msg.isError
+                    ? { background: 'rgba(248,81,73,.08)', border: '1px solid rgba(248,81,73,.35)' }
+                    : msg.isUser
+                      ? { background: 'rgba(88,166,255,.06)', border: '1px solid rgba(88,166,255,.15)' }
+                      : {}
+                }
+              >
                 <div className="ai-msg-hd">
-                  <div className="ai-av" style={msg.isUser ? { background: 'var(--team-rk)' } : {}}>{msg.senderInitials}</div>
-                  <span className="ai-name flex-1" style={msg.isUser ? { color: 'var(--text-2)' } : {}}>{msg.sender}</span>
+                  <div className="ai-av" style={msg.isUser ? { background: 'var(--team-rk)' } : msg.isError ? { background: '#f85149', color: '#fff' } : {}}>{msg.senderInitials}</div>
+                  <span className="ai-name flex-1" style={msg.isError ? { color: '#fca5a5' } : msg.isUser ? { color: 'var(--text-2)' } : {}}>{msg.sender}</span>
                   <span className="ai-time whitespace-nowrap">{msg.time}</span>
                 </div>
-                <div className="ai-msg-body break-words" dangerouslySetInnerHTML={{ __html: msg.content }} />
+                <div className={`ai-msg-body break-words whitespace-pre-wrap ${msg.isError ? 'text-red-300' : ''}`}>
+                  {msg.content}
+                  {msg.actions && msg.actions.length > 0 && (
+                    <div className="mt-2 space-y-1.5">
+                      {msg.actions.map((act, idx) =>
+                        act.type === 'exec' ? (
+                          <div
+                            key={`${msg.id}-act-${idx}`}
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-[11px] font-mono"
+                          >
+                            <span>Executing <code>{act.tool}</code> on {act.path}...</span>
+                          </div>
+                        ) : (
+                          <div
+                            key={`${msg.id}-act-${idx}`}
+                            className="text-emerald-400 text-[11px] font-mono"
+                          >
+                            ✓ Successfully updated <code>{act.path}</code>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             ))}
 

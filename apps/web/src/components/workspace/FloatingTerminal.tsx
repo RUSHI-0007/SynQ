@@ -192,7 +192,7 @@ export const FloatingTerminal: React.FC<FloatingTerminalProps> = ({ projectId, i
           <div className="flex items-center gap-2 px-4 py-2 bg-[#0a0a0c] border border-white/10 rounded-full shrink-0">
             <Terminal size={14} className={status === 'connected' ? 'text-emerald-400' : 'text-zinc-400'} />
             <span className="text-xs font-medium text-zinc-300 uppercase tracking-widest leading-none">Console</span>
-            <div className={`w-2 h-2 rounded-full ${status === 'connected' ? 'bg-emerald-500 animate-pulse' : status === 'connecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'}`} />
+            <div className={`w-2 h-2 rounded-full ${status === 'connected' ? 'bg-emerald-500 animate-pulse' : status === 'connecting' || status === 'reconnecting' ? 'bg-yellow-500 animate-pulse' : 'bg-red-500'}`} />
           </div>
         )}
 
@@ -210,6 +210,11 @@ export const FloatingTerminal: React.FC<FloatingTerminalProps> = ({ projectId, i
                   <>
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     <span className="text-emerald-500/80 uppercase tracking-widest mt-0.5">ACTIVE</span>
+                  </>
+               ) : status === 'reconnecting' ? (
+                  <>
+                    <Loader2 size={10} className="text-amber-400 animate-spin" />
+                    <span className="text-amber-400/90 uppercase tracking-widest mt-0.5">RECONNECTING</span>
                   </>
                ) : status === 'connecting' ? (
                   <>

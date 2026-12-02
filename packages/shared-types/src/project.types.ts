@@ -3,6 +3,8 @@ export interface Project {
   name: string;
   description?: string;
   status: ProjectStatus;
+  sandboxId?: string | null;
+  previewUrl?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

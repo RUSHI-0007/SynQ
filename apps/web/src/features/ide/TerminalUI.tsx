@@ -137,6 +137,12 @@ export function TerminalUI({ projectId, onClose }: TerminalUIProps) {
             <CheckCircle2 className="w-3 h-3" /> Connected
           </span>
         );
+      case 'reconnecting':
+        return (
+          <span className="flex items-center gap-1.5 text-amber-400 text-xs font-mono">
+            <Loader2 className="w-3 h-3 animate-spin" /> Environment reconnecting...
+          </span>
+        );
       case 'connecting':
         return (
           <span className="flex items-center gap-1.5 text-yellow-400 text-xs font-mono">

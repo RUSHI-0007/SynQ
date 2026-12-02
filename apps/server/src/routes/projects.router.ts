@@ -1,16 +1,26 @@
 import { Router } from 'express';
-import { ContainerService } from '../services/container.service';
-import { FrameworkTemplate, Project } from '@hackathon/shared-types';
-import { supabase } from '../lib/supabase';
 import crypto from 'crypto';
+import { FrameworkTemplate } from '@hackathon/shared-types';
+import { ContainerService, getDefaultPreviewPort } from '../services/container.service';
+import { projectCache, StoredProject } from '../services/project-cache';
+import { getSandboxProvider, SandboxReconnectingError } from '../services/sandbox';
+import { supabase } from '../lib/supabase';
+import { getAppBaseUrl } from '../config/env';
 
 const router = Router();
 
-// ─── In-memory fallback store ─────────────────────────────────────────────
-// Populated on every scaffold so projects are always retrievable even when
-// the Supabase `projects` table hasn't been created yet.
-type StoredProject = Project & { ownerId: string; templateId: string };
-const projectCache = new Map<string, StoredProject>();
+function formatProjectResponse(project: any, projectId: string) {
+  return {
+    ...project,
+    ownerId: project.ownerId || project.ownerid,
+    templateId: project.templateId || project.templateid,
+    createdAt: project.createdAt || project.createdat,
+    updatedAt: project.updatedAt || project.updatedat,
+    previewUrl: project.previewUrl || project.previewurl || null,
+    sandboxId: project.sandboxId || project.sandbox_id || null,
+    reconnecting: getSandboxProvider().isReconnecting(projectId),
+  };
+}
 
 // ─── GET /api/projects ────────────────────────────────────────────────────
 router.get('/', async (req, res, next) => {
@@ -27,8 +37,8 @@ router.get('/', async (req, res, next) => {
       const { data: owned, error: ownedErr } = await supabase
         .from('projects')
         .select('*')
-        .eq('ownerId', scopeId)
-        .order('createdAt', { ascending: false });
+        .eq('ownerid', scopeId)
+        .order('createdat', { ascending: false });
       ownedProjects = owned;
       ownedError = ownedErr;
     } catch (err: any) {
@@ -52,8 +62,7 @@ router.get('/', async (req, res, next) => {
 
     if (teammateRows && teammateRows.length > 0) {
       const sharedProjectIds = teammateRows.map((r: any) => r.project_id);
-      
-      // Try from DB
+
       try {
         const { data: shared } = await supabase
           .from('projects')
@@ -64,20 +73,20 @@ router.get('/', async (req, res, next) => {
         console.warn('[Supabase] Failed to fetch shared projects:', err.message);
       }
 
-      // Try from memory cache (since Supabase 'projects' table might not exist)
       const allCached = Array.from(projectCache.values());
-      sharedCacheProjects = allCached.filter(p => sharedProjectIds.includes(p.id));
+      sharedCacheProjects = allCached.filter((p) => sharedProjectIds.includes(p.id));
     }
 
     // 3. In-memory cache fallback for OWNED projects
-    const cachedForScope = Array.from(projectCache.values())
-      .filter(p => p.ownerId === scopeId);
+    const cachedForScope = Array.from(projectCache.values()).filter((p) => p.ownerId === scopeId);
 
     if (ownedError) {
-      console.warn('[Supabase] Ignoring fetch error or table missing:', ownedError.message || ownedError);
-      // Merge cached owned + cached shared
+      console.warn(
+        '[Supabase] Ignoring fetch error or table missing:',
+        ownedError.message || ownedError
+      );
       const allCached = [...cachedForScope, ...sharedCacheProjects];
-      const uniqueCached = Array.from(new Map(allCached.map(p => [p.id, p])).values());
+      const uniqueCached = Array.from(new Map(allCached.map((p) => [p.id, p])).values());
       res.json(uniqueCached);
       return;
     }
@@ -85,20 +94,20 @@ router.get('/', async (req, res, next) => {
     // 4. Merge all sources, deduplicate by id
     const allDbProjects = [...(ownedProjects ?? []), ...sharedDbProjects];
     const dbIds = new Set(allDbProjects.map((p: any) => p.id));
-    
-    // Add any cached projects (owned or shared) that aren't in the DB
+
     const allCacheRelevant = [...cachedForScope, ...sharedCacheProjects];
-    const cacheOnly = allCacheRelevant.filter(p => !dbIds.has(p.id));
-    
+    const cacheOnly = allCacheRelevant.filter((p) => !dbIds.has(p.id));
+
     const finalMerge = [...allDbProjects, ...cacheOnly];
-    const uniqueFinal = Array.from(new Map(finalMerge.map(p => [p.id, p])).values());
-    
+    const uniqueFinal = Array.from(new Map(finalMerge.map((p) => [p.id, p])).values()).map((p) =>
+      formatProjectResponse(p, p.id)
+    );
+
     res.json(uniqueFinal);
   } catch (error) {
     next(error);
   }
 });
-
 
 // ─── POST /api/projects/scaffold ─────────────────────────────────────────
 router.post('/scaffold', async (req, res, next) => {
@@ -125,34 +134,35 @@ router.post('/scaffold', async (req, res, next) => {
       updatedAt: new Date(),
       ownerId: scopeId,
       templateId,
+      sandboxId: null,
+      previewUrl: null,
     };
 
     // Always write to in-memory cache FIRST — guarantees GET /:id always works
     projectCache.set(projectId, newProject);
 
     try {
-      const { error } = await supabase
-        .from('projects')
-        .insert([{
+      const { error } = await supabase.from('projects').insert([
+        {
           id: projectId,
           name: projectName,
           status: 'active',
           ownerid: scopeId,
           templateid: templateId,
-        }]);
+        },
+      ]);
 
       if (error) {
         console.warn('[Supabase] Could not persist project (using in-memory cache):', error.message);
       } else {
-        // Automatically add the creator as a teammate (owner)
-        const { error: teamErr } = await supabase
-          .from('project_teammates')
-          .insert([{
+        const { error: teamErr } = await supabase.from('project_teammates').insert([
+          {
             project_id: projectId,
             user_id: scopeId,
             role: 'owner',
             custom_role: null,
-          }]);
+          },
+        ]);
         if (teamErr) {
           console.warn('[Supabase] Could not persist owner to teammates:', teamErr.message);
         }
@@ -161,45 +171,43 @@ router.post('/scaffold', async (req, res, next) => {
       console.warn('[Supabase] Hard fail creating project (using in-memory cache):', dbErr.message);
     }
 
-    // ── RESPOND IMMEDIATELY (before Docker) so Cloudflare tunnel doesn't time out ──
-    // Cloudflare free tunnels kill requests after 30s. Docker can take 60-120s on first
-    // run (image pull). We return the project record right away and do Docker in background.
+    // Respond immediately so reverse proxies/tunnels don't time out during template install
     res.json({ project: newProject, container: { status: 'booting', projectId } });
 
-    // ── BACKGROUND: spin up the Docker container async ──
+    // Background: spin up the E2B sandbox async
     ContainerService.createProjectContainer(templateId, projectId)
       .then((containerConfig) => {
-        if (containerConfig.previewUrl) {
-          projectCache.set(projectId, { ...newProject, previewUrl: containerConfig.previewUrl } as any);
-          // Persist previewUrl back to Supabase safely
-          supabase.from('projects').update({ previewurl: containerConfig.previewUrl }).eq('id', projectId)
-            .then(({ error }) => { if (error) console.warn('[Supabase] previewUrl backfill failed:', error.message); });
-        }
-        console.log(`[Scaffold] Container ready for project ${projectId}`);
+        projectCache.set(projectId, {
+          ...newProject,
+          sandboxId: containerConfig.containerId,
+          previewUrl: containerConfig.previewUrl ?? null,
+        });
+        console.log(
+          `[Scaffold] Sandbox ${containerConfig.containerId} ready for project ${projectId}`
+        );
       })
       .catch((err) => {
-        console.error(`[Scaffold] Background container creation failed for ${projectId}:`, err.message);
+        console.error(
+          `[Scaffold] Background sandbox creation failed for ${projectId}:`,
+          err.message
+        );
       });
-
   } catch (error) {
     next(error);
   }
 });
-
 
 // ─── GET /api/projects/:id ────────────────────────────────────────────────
 router.get('/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    // 1. Check in-memory cache first (always fresh, zero latency)
     const cached = projectCache.get(id);
     if (cached) {
-      res.json(cached);
+      res.json(formatProjectResponse(cached, id));
       return;
     }
 
-    // 2. Fall back to Supabase
     const { data: project, error } = await supabase
       .from('projects')
       .select('*')
@@ -211,11 +219,12 @@ router.get('/:id', async (req, res, next) => {
       return;
     }
 
-    res.json(project);
+    res.json(formatProjectResponse(project, id));
   } catch (error) {
     next(error);
   }
 });
+
 // ─── DELETE /api/projects/:id ─────────────────────────────────────────────
 router.delete('/:id', async (req, res, next) => {
   try {
@@ -234,15 +243,15 @@ router.delete('/:id', async (req, res, next) => {
     if (!ownerId) {
       const { data: project, error } = await supabase
         .from('projects')
-        .select('ownerId')
+        .select('*')
         .eq('id', id)
         .single();
-        
+
       if (error || !project) {
         res.status(404).json({ error: 'Project not found' });
         return;
       }
-      ownerId = project.ownerId;
+      ownerId = project.ownerId || project.ownerid;
     }
 
     if (ownerId !== scopeId) {
@@ -250,11 +259,8 @@ router.delete('/:id', async (req, res, next) => {
       return;
     }
 
-    // 2. Cleanup Docker container in background
-    const exec = require('child_process').exec;
-    exec(`docker rm -f synq-${id}`, (err: any) => {
-      if (err) console.warn(`[Delete] Docker container cleanup ok logic:`, err.message);
-    });
+    // 2. Destroy the E2B sandbox via SandboxProvider
+    await ContainerService.destroyProjectSandbox(id);
 
     // 3. Delete from Cache & Supabase
     projectCache.delete(id);
@@ -271,7 +277,6 @@ router.get('/:id/teammates', async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    // 1. Get user_ids from Supabase project_teammates table
     const { data: members, error } = await supabase
       .from('project_teammates')
       .select('user_id, role, custom_role')
@@ -283,19 +288,19 @@ router.get('/:id/teammates', async (req, res, next) => {
       return;
     }
 
-    let finalMembers = members || [];
+    const finalMembers = members || [];
 
-    // Fallback: Ensure the project owner exists in the members list
     const { data: projectData } = await supabase
       .from('projects')
-      .select('ownerId')
+      .select('*')
       .eq('id', id)
       .single();
 
-    if (projectData && projectData.ownerId) {
-      const ownerExists = finalMembers.some((m: any) => m.user_id === projectData.ownerId);
+    const ownerId = projectData?.ownerId || projectData?.ownerid;
+    if (ownerId) {
+      const ownerExists = finalMembers.some((m: any) => m.user_id === ownerId);
       if (!ownerExists) {
-        finalMembers.push({ user_id: projectData.ownerId, role: 'owner', custom_role: null });
+        finalMembers.push({ user_id: ownerId, role: 'owner', custom_role: null });
       }
     }
 
@@ -304,17 +309,20 @@ router.get('/:id/teammates', async (req, res, next) => {
       return;
     }
 
-    // 2. Resolve Clerk profiles in parallel
     const { createClerkClient } = await import('@clerk/backend');
-    // Using simple initialization relying on CLERK_SECRET_KEY env var
     const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY || '' });
 
     const enrichedTeammates = await Promise.all(
-      members.map(async (m) => {
+      finalMembers.map(async (m) => {
         try {
           const user = await clerk.users.getUser(m.user_id);
-          const nameParts = [user.firstName, user.lastName].filter((p): p is string => !!p && p !== 'null');
-          const name = nameParts.length > 0 ? nameParts.join(' ') : (user.username || user.emailAddresses?.[0]?.emailAddress || 'Anonymous');
+          const nameParts = [user.firstName, user.lastName].filter(
+            (p): p is string => !!p && p !== 'null'
+          );
+          const name =
+            nameParts.length > 0
+              ? nameParts.join(' ')
+              : user.username || user.emailAddresses?.[0]?.emailAddress || 'Anonymous';
           return {
             id: user.id,
             name,
@@ -324,7 +332,6 @@ router.get('/:id/teammates', async (req, res, next) => {
           };
         } catch (clerkErr) {
           console.warn(`[Clerk] Could not resolve user ${m.user_id}:`, clerkErr);
-          // Fallback if Clerk API errors out for a specific user
           return {
             id: m.user_id,
             name: 'Unknown User',
@@ -347,28 +354,78 @@ router.post('/:id/resume', async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    // 1. Fetch project to get templateId
-    const { data: project, error } = await supabase
-      .from('projects')
-      .select('templateId, status')
-      .eq('id', id)
-      .single();
+    const cached = projectCache.get(id);
+    let templateId: FrameworkTemplate | undefined = cached?.templateId as
+      | FrameworkTemplate
+      | undefined;
 
-    if (error || !project) {
-      res.status(404).json({ error: 'Project not found' });
+    if (!templateId) {
+      const { data: project, error } = await supabase
+        .from('projects')
+        .select('*')
+        .eq('id', id)
+        .single();
+
+      if (error || !project) {
+        res.status(404).json({ error: 'Project not found' });
+        return;
+      }
+
+      templateId = (project.templateId || project.templateid || 'NODE_BLANK') as FrameworkTemplate;
+    }
+
+    // Attempt to reconnect/resume an existing or paused E2B sandbox first
+    const provider = getSandboxProvider();
+    try {
+      const sandbox = await provider.getSandbox(id);
+      const port = getDefaultPreviewPort(templateId);
+      const previewUrl = sandbox.getPreviewUrl(port);
+
+      await supabase
+        .from('projects')
+        .update({ status: 'active', sandbox_id: sandbox.sandboxId, previewUrl })
+        .eq('id', id);
+
+      res.json({
+        message: 'Reconnected',
+        container: {
+          projectId: id,
+          containerId: sandbox.sandboxId,
+          port,
+          previewUrl,
+          status: 'running',
+          platform: 'linux/amd64',
+          workspacePath: '/workspace',
+        },
+      });
       return;
+    } catch (err) {
+      if (err instanceof SandboxReconnectingError) {
+        const waited = await provider.waitForProvisioning(id);
+        if (waited) {
+          const sandbox = await provider.getSandbox(id);
+          const port = getDefaultPreviewPort(templateId);
+          const previewUrl = sandbox.getPreviewUrl(port);
+          res.json({
+            message: 'Restored',
+            container: {
+              projectId: id,
+              containerId: sandbox.sandboxId,
+              port,
+              previewUrl,
+              status: 'running',
+              platform: 'linux/amd64',
+              workspacePath: '/workspace',
+            },
+          });
+          return;
+        }
+      }
+      // Sandbox expired or sleeping without an active E2B VM; recreate and restore
     }
 
-    if (project.status === 'active') {
-       res.json({ message: 'Project is already active' });
-       return;
-    }
-
-    // 2. Scaffold/Restore container
-    // Because we previously wired `createProjectContainer` to check Supabase Storage
-    // for backups, calling this will automatically execute native restore instead of git clone!
     const containerConfig = await ContainerService.createProjectContainer(
-      project.templateId as FrameworkTemplate, 
+      templateId || 'NODE_BLANK',
       id
     );
 
@@ -379,7 +436,6 @@ router.post('/:id/resume', async (req, res, next) => {
 });
 
 // ─── POST /api/projects/:id/join ──────────────────────────────────────────
-// Called by the /join/[id] invite page after Clerk authenticates the user.
 router.post('/:id/join', async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -390,12 +446,11 @@ router.post('/:id/join', async (req, res, next) => {
       return;
     }
 
-    // 1. Verify the project exists
     const cached = projectCache.get(id);
     if (!cached) {
       const { data: project, error } = await supabase
         .from('projects')
-        .select('id, ownerId')
+        .select('*')
         .eq('id', id)
         .single();
       if (error || !project) {
@@ -404,7 +459,6 @@ router.post('/:id/join', async (req, res, next) => {
       }
     }
 
-    // Also ensure the project owner is seeded as a teammate (idempotent fix)
     const projectRecord = projectCache.get(id);
     if (projectRecord) {
       await supabase
@@ -415,18 +469,15 @@ router.post('/:id/join', async (req, res, next) => {
         );
     }
 
-    // 2. Upsert into project_teammates — store custom_role text, system role stays 'member'
-    const { error: upsertError } = await supabase
-      .from('project_teammates')
-      .upsert(
-        { 
-          project_id: id, 
-          user_id: userId, 
-          role: 'member',
-          custom_role: customRole?.trim() || null,
-        },
-        { onConflict: 'project_id,user_id' }
-      );
+    const { error: upsertError } = await supabase.from('project_teammates').upsert(
+      {
+        project_id: id,
+        user_id: userId,
+        role: 'member',
+        custom_role: customRole?.trim() || null,
+      },
+      { onConflict: 'project_id,user_id' }
+    );
 
     if (upsertError) {
       console.warn('[Supabase] Failed to upsert teammate:', upsertError.message);
@@ -441,7 +492,6 @@ router.post('/:id/join', async (req, res, next) => {
 });
 
 // ─── POST /api/projects/:id/invite ────────────────────────────────────────
-// Accepts an email address, resolves it to a Clerk userId, and adds them to project_teammates.
 router.post('/:id/invite', async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -452,7 +502,6 @@ router.post('/:id/invite', async (req, res, next) => {
       return;
     }
 
-    // 1. Verify the project exists
     const cached = projectCache.get(id);
     if (!cached) {
       const { data: project, error } = await supabase
@@ -466,18 +515,19 @@ router.post('/:id/invite', async (req, res, next) => {
       }
     }
 
-    // 2. Look up the Clerk user by email
     const { createClerkClient } = await import('@clerk/backend');
     const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY || '' });
 
-    const usersResult = await clerk.users.getUserList({ emailAddress: [email.toLowerCase().trim()] });
-    
-    // If the user doesn't exist in Clerk yet, send them a B2C email invitation to join the app
+    const usersResult = await clerk.users.getUserList({
+      emailAddress: [email.toLowerCase().trim()],
+    });
+
     if (!usersResult.data || usersResult.data.length === 0) {
       try {
+        const appBaseUrl = getAppBaseUrl(req.headers.origin);
         await clerk.invitations.createInvitation({
           emailAddress: email.toLowerCase().trim(),
-          redirectUrl: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/join/${id}`,
+          redirectUrl: `${appBaseUrl}/join/${id}`,
           ignoreExisting: true,
         });
         res.json({ success: true, name: email, userId: 'pending' });
@@ -496,7 +546,6 @@ router.post('/:id/invite', async (req, res, next) => {
       return;
     }
 
-    // 3. Upsert into project_teammates
     const { error: upsertError } = await supabase
       .from('project_teammates')
       .upsert(
@@ -510,8 +559,10 @@ router.post('/:id/invite', async (req, res, next) => {
       return;
     }
 
-    const nameParts = [invitedUser.firstName, invitedUser.lastName].filter((p): p is string => !!p && p !== 'null');
-    const name = nameParts.length > 0 ? nameParts.join(' ') : (invitedUser.username || email);
+    const nameParts = [invitedUser.firstName, invitedUser.lastName].filter(
+      (p): p is string => !!p && p !== 'null'
+    );
+    const name = nameParts.length > 0 ? nameParts.join(' ') : invitedUser.username || email;
 
     res.json({ success: true, name, userId: invitedUser.id });
   } catch (error) {

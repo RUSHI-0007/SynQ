@@ -14,18 +14,25 @@ CREATE TABLE IF NOT EXISTS projects (
   id              TEXT          PRIMARY KEY,    -- UUID or generated ID
   name            TEXT          NOT NULL,
   status          TEXT          NOT NULL DEFAULT 'active'
-                    CHECK (status IN ('active', 'archived', 'failed')),
-  ownerId         TEXT          NOT NULL,       -- Clerk user ID of owner
-  templateId      TEXT          NOT NULL,       -- e.g. REACT_VITE, PYTHON_BLANK
-  createdAt       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-  updatedAt       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+                    CHECK (status IN ('active', 'sleeping', 'archived', 'failed')),
+  ownerid         TEXT          NOT NULL,       -- Clerk user ID of owner
+  templateid      TEXT          NOT NULL,       -- e.g. REACT_VITE, PYTHON_BLANK
+  sandbox_id      TEXT,                         -- Persisted E2B/provider sandbox ID
+  "previewUrl"    TEXT,                         -- Public preview URL for the sandbox
+  createdat       TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+  updatedat       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
 
--- Auto-update updatedAt on every row change
+-- Migration: Persist sandbox_id and previewUrl on existing projects table
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS sandbox_id TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS "previewUrl" TEXT;
+CREATE INDEX IF NOT EXISTS idx_projects_sandbox_id ON projects(sandbox_id);
+
+-- Auto-update updatedat on every row change
 CREATE OR REPLACE FUNCTION update_projects_updated_at_column()
 RETURNS TRIGGER AS $$
 BEGIN
-  NEW."updatedAt" = NOW();
+  NEW.updatedat = NOW();
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
