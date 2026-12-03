@@ -1,13 +1,18 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, CheckCircle2, GitMerge, FileCode2, Info } from "lucide-react";
-import { useUser } from "@clerk/nextjs";
-import { supabase } from "@/lib/supabase";
-import { getApiUrl } from "@/lib/api-client";
+import { Loader2, CheckCircle2, XCircle, GitMerge, FileCode2, Info, X } from "lucide-react";
+import { useAuth, useUser } from "@clerk/nextjs";
+import { getApiHeaders, getApiUrl } from "@/lib/api-client";
 
-interface MergeRequest {
+export interface MergeVote {
+  request_id: string;
+  user_id: string;
+  decision: "approve" | "reject";
+}
+
+export interface MergeRequest {
   id: string;
   project_id: string;
   author_id: string;
@@ -15,20 +20,23 @@ interface MergeRequest {
   status: "pending" | "accepted" | "merged" | "rejected" | "failed";
   diff_payload: string;
   files_changed: string[];
-}
-
-interface MergeVote {
-  request_id: string;
-  user_id: string;
-  decision: "approve" | "reject";
+  github_owner?: string | null;
+  github_repo?: string | null;
+  merged_sha?: string | null;
+  merge_votes?: MergeVote[];
 }
 
 interface MergeModalProps {
   projectId: string;
-  // Passing teammates so we can render avatars for everyone who needs to vote
-  teammates: { id: string; name: string; avatarUrl: string }[];
+  teammates: { id: string; name: string; avatarUrl: string; role?: "owner" | "member" }[];
   isOpen?: boolean;
   onClose?: () => void;
+  externalRequest?: MergeRequest | null;
+  onVoteComplete?: (result: {
+    requestId: string;
+    status: string;
+    decision: "approve" | "reject";
+  }) => void;
 }
 
 export const MergeModal: React.FC<MergeModalProps> = ({
@@ -36,142 +44,146 @@ export const MergeModal: React.FC<MergeModalProps> = ({
   teammates,
   isOpen,
   onClose,
+  externalRequest,
+  onVoteComplete,
 }) => {
   const { user } = useUser();
-  const [activeRequest, setActiveRequest] = useState<MergeRequest | null>(null);
+  const { getToken } = useAuth();
+  const [fetchedRequest, setFetchedRequest] = useState<MergeRequest | null>(null);
   const [votes, setVotes] = useState<MergeVote[]>([]);
-  const [isVoting, setIsVoting] = useState(false);
+  const [votingDecision, setVotingDecision] = useState<"approve" | "reject" | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // 1. Initial Fetch & Realtime Subscription
-  useEffect(() => {
+  const activeRequest = externalRequest ?? fetchedRequest;
+
+  const fetchLatestRequest = useCallback(async () => {
     if (!projectId) return;
+    try {
+      const token = await getToken();
+      const res = await fetch(getApiUrl(`api/merge/requests/${projectId}`), {
+        headers: getApiHeaders(token),
+      });
+      if (!res.ok) return;
+      const list: MergeRequest[] = await res.json();
+      const target =
+        list.find((r) => r.status === "pending" || r.status === "accepted") ||
+        (activeRequest ? list.find((r) => r.id === activeRequest.id) : undefined) ||
+        null;
 
-    // Fetch the currently active pending request for this project
-    const fetchActiveRequest = async () => {
-      const { data, error } = await supabase
-        .from("merge_requests")
-        .select("*")
-        .eq("project_id", projectId)
-        .eq("status", "pending")
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .single();
-
-      if (!error && data) {
-        setActiveRequest(data);
-        fetchVotes(data.id);
+      if (target) {
+        setFetchedRequest(target);
+        if (Array.isArray(target.merge_votes)) {
+          setVotes(target.merge_votes);
+        }
       }
-    };
-
-    const fetchVotes = async (requestId: string) => {
-      const { data } = await supabase
-        .from("merge_votes")
-        .select("*")
-        .eq("request_id", requestId);
-      if (data) setVotes(data);
-    };
-
-    // Only fetch if modal is open to ensure we get fresh data
-    if (isOpen) {
-      fetchActiveRequest();
+    } catch {
+      // Non-fatal background sync
     }
+  }, [projectId, getToken, activeRequest]);
 
-    // Subscribe to new merge requests for this project
-    const requestSub = supabase
-      .channel("public:merge_requests")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "merge_requests",
-          filter: `project_id=eq.${projectId}`,
-        },
-        (payload) => {
-          const newReq = payload.new as MergeRequest;
-          if (newReq.status === "pending") {
-            setActiveRequest(newReq);
-            fetchVotes(newReq.id);
-          } else if (
-            newReq.status === "merged" ||
-            newReq.status === "failed" ||
-            newReq.status === "rejected"
-          ) {
-            // Close the modal if the active request resolves
-            setTimeout(() => {
-              setActiveRequest(null);
-              onClose?.();
-            }, 2000);
-          }
-        },
-      )
-      .subscribe();
+  useEffect(() => {
+    if (externalRequest) {
+      setFetchedRequest(externalRequest);
+      if (Array.isArray(externalRequest.merge_votes)) {
+        setVotes(externalRequest.merge_votes);
+      }
+    }
+  }, [externalRequest]);
 
-    // Subscribe to votes for the active request
-    const voteSub = supabase
-      .channel("public:merge_votes")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "merge_votes" },
-        (payload) => {
-          // If we have an active request, update the votes array
-          setVotes((current) => {
-            const newVote = payload.new as MergeVote;
-            // Overwrite existing user vote or add new one
-            const filtered = current.filter(
-              (v) => v.user_id !== newVote.user_id,
-            );
-            return [...filtered, newVote];
-          });
-        },
-      )
-      .subscribe();
+  useEffect(() => {
+    if (!isOpen || !projectId) return;
+    fetchLatestRequest();
+  }, [isOpen, projectId, fetchLatestRequest]);
 
-    return () => {
-      supabase.removeChannel(requestSub);
-      supabase.removeChannel(voteSub);
-    };
-  }, [projectId, activeRequest?.id, isOpen]);
-
-  // Derived state
-  const hasVoted = useMemo(() => {
-    if (!user || !activeRequest) return false;
-    return votes.some(
-      (v) => v.user_id === user.id && v.request_id === activeRequest.id,
+  const myVote = useMemo(() => {
+    if (!user || !activeRequest) return undefined;
+    return votes.find(
+      (v) => v.user_id === user.id && v.request_id === activeRequest.id
     );
   }, [votes, user, activeRequest]);
 
-  const handleVote = async () => {
+  const hasApproved = myVote?.decision === "approve";
+  const isResolved =
+    activeRequest?.status === "merged" ||
+    activeRequest?.status === "rejected" ||
+    activeRequest?.status === "failed";
+
+  const proposerName = useMemo(() => {
+    if (!activeRequest) return "Sandbox Owner";
+    const match = teammates.find((t) => t.id === activeRequest.author_id);
+    return match ? match.name : "Sandbox Owner";
+  }, [activeRequest, teammates]);
+
+  const approvalCount = useMemo(
+    () => votes.filter((v) => v.decision === "approve").length,
+    [votes]
+  );
+
+  const handleVote = async (decision: "approve" | "reject") => {
     if (!activeRequest || !user) return;
-    setIsVoting(true);
+    setVotingDecision(decision);
     setErrorMessage(null);
     try {
-      // Hit our backend engine using the proxy path
+      const token = await getToken();
       const res = await fetch(getApiUrl("api/merge/vote"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          ...getApiHeaders(token),
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify({
           requestId: activeRequest.id,
           userId: user.id,
-          decision: "approve",
+          decision,
         }),
       });
-      
+
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error?.message || errJson.error || "Failed to vote");
       }
-      // State updates via Supabase Realtime
+
+      const data = await res.json();
+      setVotes((prev) => [
+        ...prev.filter((v) => v.user_id !== user.id),
+        { request_id: activeRequest.id, user_id: user.id, decision },
+      ]);
+
+      onVoteComplete?.({
+        requestId: activeRequest.id,
+        status: data.status || activeRequest.status,
+        decision,
+      });
+
+      await fetchLatestRequest();
     } catch (error: any) {
       console.error("Failed to cast vote:", error);
-      setErrorMessage(error.message);
+      setErrorMessage(error.message || "Failed to cast vote");
     } finally {
-      setIsVoting(false);
+      setVotingDecision(null);
     }
   };
 
   if (!isOpen || !activeRequest) return null;
+
+  const statusBadge =
+    activeRequest.status === "merged"
+      ? {
+          text: "MERGED",
+          cls: "bg-emerald-500/15 border-emerald-500/30 text-emerald-400",
+          dot: "bg-emerald-400",
+        }
+      : activeRequest.status === "rejected" || activeRequest.status === "failed"
+        ? {
+            text: activeRequest.status.toUpperCase(),
+            cls: "bg-rose-500/15 border-rose-500/30 text-rose-400",
+            dot: "bg-rose-400",
+          }
+        : {
+            text: "PENDING VOTE",
+            cls: "bg-amber-500/10 border-amber-500/30 text-amber-400",
+            dot: "bg-amber-400",
+          };
 
   return (
     <AnimatePresence>
@@ -179,78 +191,92 @@ export const MergeModal: React.FC<MergeModalProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
         onClick={() => onClose?.()}
       >
         <motion.div
           onClick={(e) => e.stopPropagation()}
-          initial={{ scale: 0.95, y: 20 }}
+          initial={{ scale: 0.96, y: 16 }}
           animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.95, y: 20 }}
+          exit={{ scale: 0.96, y: 16 }}
           transition={{ type: "spring", damping: 25, stiffness: 300 }}
-          className="w-full max-w-2xl bg-[#0a0a0a] border border-white/10 rounded-2xl shadow-[0_0_80px_rgba(99,102,241,0.15)] overflow-hidden flex flex-col"
+          className="w-full max-w-2xl bg-[#111113] border border-[#2A2A2F] rounded-xl shadow-2xl overflow-hidden flex flex-col"
         >
           {/* Header */}
-          <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between bg-white/[0.01]">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-                <GitMerge size={20} />
+          <div className="px-6 py-4 border-b border-[#2A2A2F] flex items-center justify-between bg-[#17171A]">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-9 w-9 rounded-lg bg-[#3DDC97]/10 border border-[#3DDC97]/30 flex items-center justify-center text-[#3DDC97] shrink-0">
+                <GitMerge size={18} />
               </div>
-              <div>
-                <h2 className="text-white font-medium text-lg tracking-tight">
-                  Consensus Merge Required
+              <div className="min-w-0">
+                <h2 className="text-[#E6E6E8] font-semibold text-base tracking-tight truncate">
+                  Consensus Merge Proposed
                 </h2>
-                <p className="text-zinc-400 text-sm">
-                  Waiting for unanimous team approval to push to main
+                <p className="text-[#8B8B93] text-xs truncate">
+                  Proposed by {proposerName}
+                  {activeRequest.github_owner && activeRequest.github_repo
+                    ? ` → ${activeRequest.github_owner}/${activeRequest.github_repo}`
+                    : ""}
                 </p>
               </div>
             </div>
-            <div className="px-3 py-1 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 text-xs font-medium tracking-wide flex items-center gap-1.5">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-yellow-400"></span>
-              </span>
-              PENDING
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                className={`px-2.5 py-1 rounded-full border text-[11px] font-mono font-medium flex items-center gap-1.5 ${statusBadge.cls}`}
+              >
+                <span className={`inline-flex rounded-full h-1.5 w-1.5 ${statusBadge.dot}`} />
+                {statusBadge.text}
+              </div>
+              <button
+                type="button"
+                onClick={() => onClose?.()}
+                aria-label="Minimize merge dialog"
+                title="Minimize"
+                className="w-7 h-7 flex items-center justify-center rounded text-[#8B8B93] hover:text-[#E6E6E8] hover:bg-[#1D1D21]"
+              >
+                <X size={16} />
+              </button>
             </div>
           </div>
 
           {/* Body */}
-          <div className="p-6 flex flex-col gap-6">
+          <div className="p-6 flex flex-col gap-5 max-h-[70vh] overflow-y-auto">
             {/* Commit Message & Info */}
-            <div className="flex items-start gap-3 p-4 rounded-xl bg-zinc-900 border border-zinc-800">
-              <Info className="text-zinc-400 mt-0.5" size={18} />
-              <div>
-                <h3 className="text-zinc-200 font-medium mb-1">
+            <div className="flex items-start gap-3 p-3.5 rounded-lg bg-[#17171A] border border-[#2A2A2F]">
+              <Info className="text-[#8B8B93] mt-0.5 shrink-0" size={16} />
+              <div className="min-w-0">
+                <h3 className="text-[#E6E6E8] text-xs font-medium mb-1">
                   Commit Message
                 </h3>
-                <p className="text-zinc-400 text-sm code font-mono">
+                <p className="text-[#8B8B93] text-xs font-mono break-words">
                   {activeRequest.commit_message}
                 </p>
               </div>
             </div>
 
-            {/* Real Files Proposed Block */}
+            {/* Files Proposed Block */}
             <div>
-              <div className="flex items-center gap-2 mb-3 px-1">
-                <FileCode2 size={16} className="text-zinc-500" />
-                <span className="text-sm text-zinc-400 font-medium">
+              <div className="flex items-center gap-2 mb-2 px-0.5">
+                <FileCode2 size={15} className="text-[#8B8B93]" />
+                <span className="text-xs text-[#8B8B93] font-medium">
                   Files to sync to GitHub ({activeRequest.files_changed?.length || 0})
                 </span>
               </div>
-              <div className="rounded-xl overflow-hidden border border-zinc-800 bg-[#0d0d0d] font-mono text-[13px] leading-relaxed shadow-inner max-h-[250px] overflow-y-auto">
+              <div className="rounded-lg overflow-hidden border border-[#2A2A2F] bg-[#0B0B0D] font-mono text-[12px] leading-relaxed max-h-[190px] overflow-y-auto">
                 {(activeRequest.files_changed || []).slice(0, 15).map((file, i) => (
-                  <div key={i} className="flex items-center px-4 py-2 border-b border-zinc-800/50 hover:bg-zinc-900/50 transition-colors">
-                    <span className="text-zinc-500 mr-3 shrink-0">M</span>
-                    <span className="text-zinc-300 truncate">{file}</span>
+                  <div key={i} className="flex items-center px-3.5 py-1.5 border-b border-[#2A2A2F]/60">
+                    <span className="text-[#3DDC97] mr-3 shrink-0">M</span>
+                    <span className="text-[#E6E6E8] truncate">{file}</span>
                   </div>
                 ))}
                 {(activeRequest.files_changed || []).length > 15 && (
-                  <div className="flex items-center px-4 py-2 bg-zinc-900/30 text-zinc-500 text-xs italic">
-                    + {(activeRequest.files_changed || []).length - 15} more files hidden
+                  <div className="flex items-center px-3.5 py-1.5 text-[#8B8B93] text-xs">
+                    + {(activeRequest.files_changed || []).length - 15} more files
                   </div>
                 )}
                 {!(activeRequest.files_changed?.length) && (
-                  <div className="flex items-center px-4 py-4 text-zinc-600 text-sm">
+                  <div className="flex items-center px-3.5 py-3 text-[#8B8B93] text-xs">
                     No files found in workspace.
                   </div>
                 )}
@@ -259,43 +285,51 @@ export const MergeModal: React.FC<MergeModalProps> = ({
 
             {/* Teammate Avatars & Status */}
             <div>
-              <h3 className="text-sm text-zinc-400 mb-3 px-1 font-medium">
-                Voter Status ({votes.length}/{teammates.length})
+              <h3 className="text-xs text-[#8B8B93] mb-3 px-0.5 font-medium">
+                Team Votes ({approvalCount}/{Math.max(teammates.length, 1)} approved)
               </h3>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 {teammates.map((mate) => {
                   const mateVote = votes.find((v) => v.user_id === mate.id);
                   const isApproved = mateVote?.decision === "approve";
+                  const isRejected = mateVote?.decision === "reject";
 
                   return (
-                    <div key={mate.id} className="relative group">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={mate.avatarUrl}
-                        alt={mate.name}
-                        className={`w-10 h-10 rounded-full border-2 transition-colors ${
-                          isApproved
-                            ? "border-green-500"
-                            : "border-zinc-700 opacity-50 grayscale"
-                        }`}
-                      />
-                      <div className="absolute -bottom-1 -right-1 bg-[#0a0a0a] rounded-full p-0.5">
-                        {isApproved ? (
-                          <CheckCircle2
-                            size={14}
-                            className="text-green-500 fill-green-500/20"
-                          />
-                        ) : (
-                          <Loader2
-                            size={14}
-                            className="text-zinc-500 animate-spin"
-                          />
-                        )}
+                    <div
+                      key={mate.id}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#17171A] border border-[#2A2A2F]"
+                    >
+                      <div className="relative shrink-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={mate.avatarUrl}
+                          alt={mate.name}
+                          className={`w-7 h-7 rounded-full border ${
+                            isApproved
+                              ? "border-emerald-500"
+                              : isRejected
+                                ? "border-rose-500"
+                                : "border-[#2A2A2F]"
+                          }`}
+                        />
+                        <div className="absolute -bottom-1 -right-1 bg-[#111113] rounded-full p-0.5">
+                          {isApproved ? (
+                            <CheckCircle2 size={12} className="text-emerald-400" />
+                          ) : isRejected ? (
+                            <XCircle size={12} className="text-rose-400" />
+                          ) : (
+                            <Loader2 size={12} className="text-[#8B8B93] animate-spin" />
+                          )}
+                        </div>
                       </div>
-
-                      {/* Tooltip */}
-                      <div className="absolute -top-10 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-zinc-800 text-zinc-200 text-xs px-2 py-1 rounded pointer-events-none whitespace-nowrap">
-                        {mate.name} {isApproved ? "approved" : "reviewing..."}
+                      <div className="flex flex-col">
+                        <span className="text-xs text-[#E6E6E8] font-medium leading-tight">
+                          {mate.name}
+                          {mate.id === user?.id ? " (You)" : ""}
+                        </span>
+                        <span className="text-[10px] text-[#8B8B93] leading-tight">
+                          {isApproved ? "Approved" : isRejected ? "Rejected" : "Pending vote"}
+                        </span>
                       </div>
                     </div>
                   );
@@ -305,34 +339,66 @@ export const MergeModal: React.FC<MergeModalProps> = ({
           </div>
 
           {/* Footer CTAs */}
-          <div className="p-6 pt-2 space-y-3">
+          <div className="p-5 pt-3 border-t border-[#2A2A2F] bg-[#17171A] space-y-3">
             {errorMessage && (
-              <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-sm p-3 rounded-lg flex items-start gap-2">
-                <Info size={16} className="mt-0.5 shrink-0" />
+              <div className="bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs p-2.5 rounded-lg flex items-start gap-2">
+                <Info size={14} className="mt-0.5 shrink-0" />
                 <p>{errorMessage}</p>
               </div>
             )}
-            
-            <button
-              onClick={handleVote}
-              disabled={hasVoted || isVoting}
-              className={`w-full py-3.5 rounded-xl font-medium tracking-wide transition-all duration-300 flex items-center justify-center gap-2 ${
-                hasVoted
-                  ? "bg-zinc-800/50 text-zinc-500 cursor-not-allowed border border-zinc-700/50"
-                  : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-[0_0_20px_rgba(79,70,229,0.3)] hover:shadow-[0_0_30px_rgba(79,70,229,0.5)] border border-indigo-500/50"
-              }`}
-            >
-              {hasVoted ? (
-                <>
-                  <Loader2 size={18} className="animate-spin text-zinc-500" />
-                  Waiting for team...
-                </>
-              ) : isVoting ? (
-                <Loader2 size={18} className="animate-spin text-white" />
-              ) : (
-                "Approve Merge"
-              )}
-            </button>
+
+            {activeRequest.status === "merged" ? (
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm font-medium flex items-center justify-center gap-2">
+                <CheckCircle2 size={16} />
+                Unanimous consensus reached — pushed to GitHub
+                {activeRequest.merged_sha ? ` (${activeRequest.merged_sha.slice(0, 7)})` : ""}!
+              </div>
+            ) : activeRequest.status === "rejected" ? (
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm font-medium flex items-center justify-center gap-2">
+                <XCircle size={16} />
+                Merge proposal was rejected by a teammate.
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleVote("reject")}
+                  disabled={votingDecision !== null || isResolved}
+                  className="px-4 py-2.5 rounded-lg font-medium text-sm border border-[#2A2A2F] bg-[#1D1D21] text-[#E6E6E8] hover:border-rose-500/50 hover:text-rose-300 disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                >
+                  {votingDecision === "reject" ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <XCircle size={15} />
+                  )}
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleVote("approve")}
+                  disabled={hasApproved || votingDecision !== null || isResolved}
+                  className={`flex-1 py-2.5 px-4 rounded-lg font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
+                    hasApproved
+                      ? "bg-[#1D1D21] text-[#8B8B93] cursor-not-allowed border border-[#2A2A2F]"
+                      : "bg-[#3DDC97] hover:opacity-90 text-[#111113]"
+                  }`}
+                >
+                  {hasApproved ? (
+                    <>
+                      <CheckCircle2 size={16} className="text-[#3DDC97]" />
+                      Approved — Waiting for teammates ({approvalCount}/{Math.max(teammates.length, 1)})
+                    </>
+                  ) : votingDecision === "approve" ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle2 size={16} />
+                      Approve Merge
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
           </div>
         </motion.div>
       </motion.div>

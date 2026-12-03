@@ -1,111 +1,312 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Laptop } from 'lucide-react';
+import React, { forwardRef, useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+import { AnimatedBeam } from '@/components/ui/animated-beam';
+import {
+  Code2,
+  Database,
+  GitMerge,
+  Mic,
+  TerminalSquare,
+  Users,
+} from 'lucide-react';
 
-type NodeId = 'yjs' | 'supabase' | 'livekit' | 'docker' | 'monaco';
+type StackId = 'yjs' | 'e2b' | 'monaco' | 'livekit' | 'github';
 
-interface OrbitalNode {
-  id: NodeId;
+interface StackNode {
+  id: StackId;
   label: string;
-  icon: string | React.ReactNode;
-  angleDeg: number;
-  radius: number;
+  tag: string;
   title: string;
   desc: string;
+  curvature: number;
+  delay: number;
+  icon: React.ReactNode;
 }
 
-const NODES: OrbitalNode[] = [
-  { id: 'yjs', label: 'Yjs', icon: <span className="font-mono font-bold text-lg">Y</span>, angleDeg: 270, radius: 210, title: 'Yjs CRDTs', desc: 'Conflict-free real-time sync across every editor simultaneously.' },
-  { id: 'supabase', label: 'Supabase', icon: <span className="font-mono font-bold text-sm">DB</span>, angleDeg: 342, radius: 210, title: 'Supabase Realtime', desc: 'Presence, voting, and project state updates broadcast in real time.' },
-  { id: 'livekit', label: 'LiveKit', icon: <span className="font-mono font-bold text-sm">AV</span>, angleDeg: 54, radius: 210, title: 'LiveKit WebRTC', desc: 'Built-in voice channels with zero tab switching required.' },
-  { id: 'docker', label: 'E2B', icon: <span className="font-mono font-bold text-sm">VM</span>, angleDeg: 126, radius: 210, title: 'Cloud Sandboxes', desc: 'Isolated cloud sandboxes per project with terminal and live previews.' },
-  { id: 'monaco', label: 'Monaco', icon: <span className="font-mono font-bold text-sm">{'>_'}</span>, angleDeg: 198, radius: 210, title: 'Monaco + xterm.js', desc: 'Full code editor and bash terminal, shared across your whole team.' },
+const STACK_NODES: StackNode[] = [
+  {
+    id: 'yjs',
+    label: 'Yjs CRDT',
+    tag: 'Sync',
+    title: 'Yjs CRDT Engine',
+    desc: 'Every keystroke, cursor, and selection merges deterministically across every open tab.',
+    curvature: 65,
+    delay: 0,
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 4l7 8 7-8" />
+        <path d="M12 12v8" />
+      </svg>
+    ),
+  },
+  {
+    id: 'e2b',
+    label: 'E2B Cloud VM',
+    tag: 'Sandbox',
+    title: 'Isolated Cloud Sandboxes',
+    desc: 'Instant Linux workspace per project with package installs, processes, and live port previews.',
+    curvature: 32,
+    delay: 0.4,
+    icon: <TerminalSquare className="w-5 h-5" />,
+  },
+  {
+    id: 'monaco',
+    label: 'Monaco + xterm',
+    tag: 'Editor',
+    title: 'Monaco + xterm.js',
+    desc: 'Full TypeScript-aware editor paired with a real interactive shell in the browser.',
+    curvature: 0,
+    delay: 0.8,
+    icon: <Code2 className="w-5 h-5" />,
+  },
+  {
+    id: 'livekit',
+    label: 'LiveKit WebRTC',
+    tag: 'Audio',
+    title: 'Built-in Team Audio',
+    desc: 'Low-latency voice rooms inside the sidebar so teammates talk while they ship.',
+    curvature: -32,
+    delay: 1.2,
+    icon: <Mic className="w-5 h-5" />,
+  },
+  {
+    id: 'github',
+    label: 'Supabase + GitHub',
+    tag: 'Consensus',
+    title: 'Consensus Merge Pipeline',
+    desc: 'Real-time team voting locks main until everyone approves, then pushes cleanly via GitHub.',
+    curvature: -65,
+    delay: 1.6,
+    icon: (
+      <div className="flex items-center -space-x-1">
+        <Database className="w-3.5 h-3.5 opacity-80" />
+        <GitMerge className="w-4 h-4" />
+      </div>
+    ),
+  },
 ];
 
-export function OrbitalSection() {
-  const [activeNode, setActiveNode] = useState<NodeId | null>(null);
+const BeamCircle = forwardRef<
+  HTMLDivElement,
+  {
+    className?: string;
+    active?: boolean;
+    children?: React.ReactNode;
+    onMouseEnter?: () => void;
+    onClick?: () => void;
+  }
+>(({ className, active, children, onMouseEnter, onClick }, ref) => {
+  return (
+    <div
+      ref={ref}
+      onMouseEnter={onMouseEnter}
+      onClick={onClick}
+      className={cn(
+        'z-10 flex size-12 sm:size-14 items-center justify-center rounded-full border transition-all duration-300',
+        active
+          ? 'bg-white text-[#09090B] border-white scale-105 shadow-[0_0_24px_rgba(255,255,255,0.25)]'
+          : 'bg-[#111113] text-white border-white/15 hover:border-white/40 hover:bg-[#17171B] shadow-[0_0_20px_-10px_rgba(0,0,0,0.9)]',
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+});
 
-  const toggle = (id: NodeId) => {
-    setActiveNode(prev => prev === id ? null : id);
+BeamCircle.displayName = 'BeamCircle';
+
+export function OrbitalSection() {
+  const [activeId, setActiveId] = useState<StackId>('yjs');
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const teamRef = useRef<HTMLDivElement>(null);
+  const hubRef = useRef<HTMLDivElement>(null);
+  const yjsRef = useRef<HTMLDivElement>(null);
+  const e2bRef = useRef<HTMLDivElement>(null);
+  const monacoRef = useRef<HTMLDivElement>(null);
+  const livekitRef = useRef<HTMLDivElement>(null);
+  const githubRef = useRef<HTMLDivElement>(null);
+
+  const nodeRefs: Record<StackId, React.RefObject<HTMLDivElement>> = {
+    yjs: yjsRef,
+    e2b: e2bRef,
+    monaco: monacoRef,
+    livekit: livekitRef,
+    github: githubRef,
   };
 
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('.orbital-node') && !target.closest('.orbital-card')) {
-        setActiveNode(null);
-      }
-    };
-    document.addEventListener('click', handler);
-    return () => document.removeEventListener('click', handler);
-  }, []);
-
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const activeNode = STACK_NODES.find((n) => n.id === activeId) ?? STACK_NODES[0]!;
 
   return (
-    <section id="foundation" className="relative w-full max-w-7xl mx-auto px-6 py-32 flex flex-col items-center z-10">
-      <div className="aos text-zinc-400 text-xs font-semibold tracking-[0.2em] mb-6 inline-flex items-center gap-2 font-mono">
+    <section
+      id="foundation"
+      className="relative w-full max-w-6xl mx-auto px-4 sm:px-6 py-24 sm:py-32 flex flex-col items-center z-10"
+    >
+      <div className="aos text-zinc-400 text-xs font-semibold tracking-[0.2em] mb-5 inline-flex items-center gap-2 font-mono">
         <span className="bg-white w-[6px] h-[6px] rounded-full inline-block" />
         FOUNDATION
       </div>
-      <h2 className="aos d1 font-display text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-center leading-tight mb-6">
+      <h2 className="aos d1 font-display text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight text-center leading-tight mb-5">
         Built on a rock-solid stack
       </h2>
-      <p className="aos d2 text-white/50 text-base md:text-xl max-w-2xl text-center mb-32 font-light">
+      <p className="aos d2 text-white/50 text-base md:text-xl max-w-2xl text-center mb-14 font-light">
         Every technology was chosen for one reason: it works at 3am during a hackathon.
       </p>
 
-      {/* Orbital Arena */}
-      <div className="relative w-full max-w-[600px] aspect-square flex items-center justify-center mt-10 mb-20 perspective-1000">
-        
-        {/* Giant rotating ring */}
-        <div className="absolute inset-8 rounded-full border border-white/15 animate-[spin_40s_linear_infinite_reverse]" />
-        
-        {/* Subtle radial */}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.06)_0%,transparent_55%)] pointer-events-none" />
+      {/* Monochrome AnimatedBeam Stage */}
+      <div className="w-full max-w-4xl rounded-[24px] bg-[#0B0B0E]/90 border border-white/10 overflow-hidden relative shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+        {/* Subtle dot grid with radial fade */}
+        <div
+          className="pointer-events-none absolute inset-0 opacity-30"
+          style={{
+            backgroundImage: 'radial-gradient(rgba(255,255,255,0.22) 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+            maskImage: 'radial-gradient(ellipse at center, black 35%, transparent 80%)',
+            WebkitMaskImage: 'radial-gradient(ellipse at center, black 35%, transparent 80%)',
+          }}
+        />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.05)_0%,transparent_65%)]" />
 
-        {/* Center Node */}
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 rounded-full bg-[#09090B] border border-white/30 flex items-center justify-center z-20">
-          <Laptop className="w-8 h-8 text-white" />
+        {/* Beam Container */}
+        <div
+          ref={containerRef}
+          className="relative flex w-full items-center justify-center px-4 py-10 sm:px-10 sm:py-14 min-h-[400px] sm:min-h-[430px]"
+        >
+          <div className="flex w-full max-w-3xl flex-row items-center justify-between gap-4 sm:gap-10">
+            {/* Left: Your Team */}
+            <div className="flex flex-col items-center gap-2.5 shrink-0 z-10">
+              <BeamCircle
+                ref={teamRef}
+                className="size-14 sm:size-16 bg-[#111113] border-white/25 text-white"
+              >
+                <Users className="w-6 h-6 text-white" />
+              </BeamCircle>
+              <span className="text-[11px] sm:text-xs font-mono text-zinc-400 tracking-wide">
+                Your Team
+              </span>
+            </div>
+
+            {/* Center: SYNQ Core */}
+            <div className="flex flex-col items-center gap-2.5 shrink-0 z-10">
+              <div className="relative">
+                <div className="absolute -inset-2 rounded-full bg-white/[0.06] blur-md pointer-events-none" />
+                <BeamCircle
+                  ref={hubRef}
+                  className="size-16 sm:size-20 bg-white text-[#09090B] border-white shadow-[0_0_40px_rgba(255,255,255,0.18)] hover:bg-white"
+                >
+                  <svg
+                    width="28"
+                    height="28"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    aria-label="SYNQ Hub"
+                  >
+                    <path
+                      d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z"
+                      stroke="#09090B"
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M8.5 10L12 8L15.5 10V14L12 16L8.5 14V10Z"
+                      fill="#09090B"
+                    />
+                  </svg>
+                </BeamCircle>
+              </div>
+              <span className="text-[11px] sm:text-xs font-mono font-semibold text-white tracking-[0.14em] uppercase">
+                SYNQ Core
+              </span>
+            </div>
+
+            {/* Right: 5 Stack Targets */}
+            <div className="flex flex-col justify-center gap-3 sm:gap-3.5 z-10">
+              {STACK_NODES.map((node) => {
+                const isActive = activeId === node.id;
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onMouseEnter={() => setActiveId(node.id)}
+                    onFocus={() => setActiveId(node.id)}
+                    onClick={() => setActiveId(node.id)}
+                    className="group flex items-center gap-3 text-left focus:outline-none"
+                  >
+                    <BeamCircle
+                      ref={nodeRefs[node.id]}
+                      active={isActive}
+                      className="size-11 sm:size-12 shrink-0"
+                    >
+                      {node.icon}
+                    </BeamCircle>
+                    <div className="hidden sm:flex flex-col min-w-[140px]">
+                      <span
+                        className={cn(
+                          'text-xs font-semibold tracking-tight transition-colors',
+                          isActive ? 'text-white' : 'text-zinc-400 group-hover:text-zinc-200'
+                        )}
+                      >
+                        {node.label}
+                      </span>
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                        {node.tag}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Left -> Center Hub Beam */}
+          <AnimatedBeam
+            containerRef={containerRef}
+            fromRef={teamRef}
+            toRef={hubRef}
+            duration={3}
+            pathWidth={2}
+            pathOpacity={0.3}
+            gradientStartColor="#ffffff"
+            gradientStopColor="#71717a"
+          />
+
+          {/* Center Hub -> Each Stack Target */}
+          {STACK_NODES.map((node) => {
+            const isActive = activeId === node.id;
+            return (
+              <AnimatedBeam
+                key={node.id}
+                containerRef={containerRef}
+                fromRef={hubRef}
+                toRef={nodeRefs[node.id]}
+                curvature={node.curvature}
+                duration={3.2}
+                delay={node.delay}
+                pathWidth={isActive ? 2.5 : 1.75}
+                pathOpacity={isActive ? 0.55 : 0.2}
+                gradientStartColor="#ffffff"
+                gradientStopColor={isActive ? '#e4e4e7' : '#71717a'}
+              />
+            );
+          })}
         </div>
 
-        {/* Orbiting Nodes */}
-        {NODES.map(node => {
-          const rad = toRad(node.angleDeg);
-          const xOffset = Math.cos(rad) * 45;
-          const yOffset = Math.sin(rad) * 45;
-          const isActive = activeNode === node.id;
-
-          return (
-            <div
-              key={node.id}
-              className={`orbital-node absolute w-16 h-16 -ml-8 -mt-8 rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-300 backdrop-blur-md border ${
-                isActive 
-                  ? 'bg-white text-[#09090B] border-white scale-110 z-50' 
-                  : 'bg-[#111113] text-white border-white/20 hover:bg-white/10 hover:border-white/50 hover:scale-105 z-30'
-              }`}
-              style={{
-                left: `${50 + xOffset}%`,
-                top: `${50 + yOffset}%`,
-              }}
-              onMouseEnter={() => setActiveNode(node.id)}
-              onMouseLeave={() => setActiveNode(null)}
-            >
-              <div className="text-xl mb-0.5">{node.icon}</div>
-              <div className={`absolute -bottom-7 whitespace-nowrap text-xs font-medium tracking-wider transition-opacity duration-300 ${isActive ? 'text-white opacity-100' : 'text-white/50'}`}>
-                {node.label}
-              </div>
-
-              {isActive && (
-                <div className="orbital-card absolute left-1/2 -translate-x-1/2 top-full mt-4 w-[200px] sm:w-64 bg-black/90 backdrop-blur-xl border border-white/20 rounded-xl p-4 sm:p-5 shadow-2xl text-left cursor-default">
-                  <h4 className="text-white font-bold text-base sm:text-lg mb-1 sm:mb-2">{node.title}</h4>
-                  <p className="text-white/60 text-xs sm:text-sm font-light leading-relaxed">{node.desc}</p>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {/* Bottom Inspector Strip */}
+        <div className="relative z-10 border-t border-white/10 bg-black/50 backdrop-blur-md px-5 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="px-2 py-0.5 rounded bg-white/10 border border-white/15 text-[10px] font-mono uppercase tracking-wider text-zinc-200">
+              {activeNode.tag}
+            </span>
+            <span className="text-sm font-semibold text-white">{activeNode.title}</span>
+          </div>
+          <p className="text-xs sm:text-sm text-zinc-400 font-light sm:text-right">
+            {activeNode.desc}
+          </p>
+        </div>
       </div>
     </section>
   );

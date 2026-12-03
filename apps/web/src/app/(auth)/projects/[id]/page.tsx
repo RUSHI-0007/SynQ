@@ -5,12 +5,15 @@ import dynamic from "next/dynamic";
 import { useUser, useAuth } from "@clerk/nextjs";
 import { useFileSystem } from "@/features/ide/useFileSystem";
 import { useTeammates } from "@/features/ide/useTeammates";
+import { useProjectRoom, type MergeSignal } from "@/features/ide/useProjectRoom";
 import { useConsensus } from "@/features/merge/useConsensus";
 import { VoiceRoom } from "@/features/voice/VoiceRoom";
 import { InviteButton } from "@/features/projects/InviteButton";
 import { PresenceAvatars } from "@/components/presence/PresenceAvatars";
 import { AiMessageBody, type AiToolAction } from "@/components/workspace/AiMessageBody";
+import type { MergeRequest } from "@/components/workspace/MergeModal";
 import type { CollabConnectionStatus, PresenceParticipant } from "@/lib/collab";
+import { supabase } from "@/lib/supabase";
 import { FileNode } from "@hackathon/shared-types";
 import { useRouter } from "next/navigation";
 import {
@@ -125,13 +128,46 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
       fetchPreviewUrl();
     }
   }, [reconnecting, previewUrl, fetchPreviewUrl]);
-  const { teammates } = useTeammates(params.id);
+  const { teammates, refreshTeammates } = useTeammates(params.id);
   const { proposeMerge, loading: isProposing } = useConsensus(params.id);
+  const [projectOwnerId, setProjectOwnerId] = useState<string | null>(null);
+  const [pendingMergeRequest, setPendingMergeRequest] = useState<MergeRequest | null>(null);
+  const seenProposalIdsRef = React.useRef<Set<string>>(new Set());
+  const trackedRequestIdRef = React.useRef<string | null>(null);
 
   // Redesign States
   const [currentMode, setCurrentMode] = useState<"code" | "design" | "preview">("code");
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activePanel, setActivePanel] = useState<'explorer' | 'layout' | 'git' | 'settings' | null>('explorer');
+
+  const isSandboxOwner = React.useMemo(() => {
+    if (!user?.id) return false;
+    if (projectOwnerId) return projectOwnerId === user.id;
+    return teammates.some((t) => t.id === user.id && t.role === 'owner');
+  }, [user?.id, projectOwnerId, teammates]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadProjectMeta() {
+      try {
+        const token = await getToken();
+        const { getApiUrl, getApiHeaders } = await import('@/lib/api-client');
+        const res = await fetch(getApiUrl(`api/projects/${params.id}`), {
+          headers: getApiHeaders(token),
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const owner = data.ownerId || data.ownerid || null;
+        if (!cancelled && owner) setProjectOwnerId(owner);
+      } catch {
+        // Fallback to teammates owner check
+      }
+    }
+    loadProjectMeta();
+    return () => {
+      cancelled = true;
+    };
+  }, [params.id, getToken]);
 
   // Derive sorted teammates bringing current user to the front
   const sortedTeammates = React.useMemo(() => {
@@ -288,14 +324,161 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = React.useCallback((msg: string) => {
     setToastMsg(msg);
     setToastVisible(true);
     setTimeout(() => setToastVisible(false), 3000);
-  };
+  }, []);
+
+  const refreshMergeRequests = React.useCallback(async (autoOpenIfNew = true) => {
+    try {
+      const token = await getToken();
+      const { getApiUrl, getApiHeaders } = await import('@/lib/api-client');
+      const res = await fetch(getApiUrl(`api/merge/requests/${params.id}`), {
+        headers: getApiHeaders(token),
+      });
+      if (!res.ok) return;
+      const list: MergeRequest[] = await res.json();
+      const active = list.find((r) => r.status === 'pending' || r.status === 'accepted') || null;
+
+      if (active) {
+        trackedRequestIdRef.current = active.id;
+        setPendingMergeRequest(active);
+        if (autoOpenIfNew && !seenProposalIdsRef.current.has(active.id)) {
+          seenProposalIdsRef.current.add(active.id);
+          refreshTeammates();
+          setMergeOpen(true);
+          showToast('Merge proposed — team vote required');
+        }
+        return;
+      }
+
+      const prevTrackedId = trackedRequestIdRef.current;
+      if (prevTrackedId) {
+        const resolved = list.find((r) => r.id === prevTrackedId);
+        trackedRequestIdRef.current = null;
+        if (resolved && (resolved.status === 'merged' || resolved.status === 'rejected' || resolved.status === 'failed')) {
+          setPendingMergeRequest(resolved);
+          showToast(
+            resolved.status === 'merged'
+              ? 'Merge approved by all teammates and pushed to GitHub!'
+              : resolved.status === 'rejected'
+                ? 'Merge proposal was rejected.'
+                : 'Merge push failed.'
+          );
+          setTimeout(() => {
+            setPendingMergeRequest((cur) => (cur?.id === resolved.id ? null : cur));
+            setMergeOpen(false);
+          }, 2500);
+          return;
+        }
+      }
+
+      setPendingMergeRequest(null);
+    } catch {
+      // Silent retry on next cycle
+    }
+  }, [params.id, getToken, refreshTeammates, showToast]);
+
+  const handleMergeSignal = React.useCallback((_signal: MergeSignal) => {
+    refreshMergeRequests(true);
+  }, [refreshMergeRequests]);
+
+  const { roomParticipants, roomStatus, notifyMergeEvent } = useProjectRoom(
+    params.id,
+    activeFile,
+    handleMergeSignal
+  );
+
+  // Keep teammates synced whenever project-room peer count changes
+  const prevRoomCountRef = React.useRef(0);
+  useEffect(() => {
+    if (roomParticipants.length !== prevRoomCountRef.current) {
+      prevRoomCountRef.current = roomParticipants.length;
+      if (roomParticipants.length > 0) {
+        refreshTeammates();
+      }
+    }
+  }, [roomParticipants.length, refreshTeammates]);
+
+  // Initial fetch + Supabase Realtime + resilient polling for sandbox-wide merge alerts
+  useEffect(() => {
+    refreshMergeRequests(true);
+
+    const interval = setInterval(() => {
+      refreshMergeRequests(true);
+    }, 5000);
+
+    const mergeChannel = supabase
+      .channel(`workspace-merge-${params.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'merge_requests', filter: `project_id=eq.${params.id}` },
+        () => refreshMergeRequests(true)
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'merge_votes' },
+        () => refreshMergeRequests(false)
+      )
+      .subscribe();
+
+    return () => {
+      clearInterval(interval);
+      supabase.removeChannel(mergeChannel);
+    };
+  }, [params.id, refreshMergeRequests]);
+
+  // Combine project-wide room presence and file-level editor presence so top-right & sidebar
+  // accurately count all active teammates in the sandbox regardless of open file.
+  const combinedLivePresence = React.useMemo<PresenceParticipant[]>(() => {
+    const byKey = new Map<string, PresenceParticipant>();
+
+    const upsert = (candidate: PresenceParticipant) => {
+      const key = candidate.id || candidate.name.toLowerCase();
+      if (!key) return;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, candidate);
+      } else {
+        byKey.set(key, {
+          ...existing,
+          ...candidate,
+          avatarUrl: candidate.avatarUrl || existing.avatarUrl,
+          activeFile: candidate.activeFile || existing.activeFile,
+          isLocal: Boolean(existing.isLocal || candidate.isLocal),
+        });
+      }
+    };
+
+    roomParticipants.forEach(upsert);
+
+    activePresence.forEach((p, idx) => {
+      if (!p?.user?.name) return;
+      upsert({
+        clientId: 1000 + idx,
+        id: p.user?.id,
+        name: String(p.user.name),
+        color: p.user.color || '#58a6ff',
+        avatarUrl: p.user.avatarUrl,
+        activeFile: p.activeFile || undefined,
+        isLocal: Boolean(user?.id && p.user?.id === user.id),
+      });
+    });
+
+    return Array.from(byKey.values());
+  }, [roomParticipants, activePresence, user?.id]);
 
   const handleProposeMerge = async () => {
     if (!user) return;
+    if (pendingMergeRequest && (pendingMergeRequest.status === 'pending' || pendingMergeRequest.status === 'accepted')) {
+      setMergeOpen(true);
+      return;
+    }
+    if (!isSandboxOwner) {
+      showToast('Only the sandbox owner can propose a merge.');
+      return;
+    }
     // Open native in-UI modal — window.prompt() is blocked on iOS Safari
     setGhPrompt(p => ({ ...p, open: true, submitting: false }));
   };
@@ -307,13 +490,25 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
     if (!owner || !repo) return;
     setGhPrompt(p => ({ ...p, submitting: true }));
     try {
-      await proposeMerge(user.id, owner, repo);
+      const created = await proposeMerge(user.id, owner, repo) as unknown as MergeRequest;
       setGhPrompt(p => ({ ...p, open: false, submitting: false }));
+      if (created?.id) {
+        seenProposalIdsRef.current.add(created.id);
+        trackedRequestIdRef.current = created.id;
+        setPendingMergeRequest(created);
+        notifyMergeEvent({
+          requestId: created.id,
+          status: created.status || 'pending',
+          authorId: user.id,
+          authorName: userName,
+        });
+      }
       setMergeOpen(true);
-    } catch (err) {
+      refreshMergeRequests(false);
+    } catch (err: any) {
       console.error('Failed to propose merge:', err);
       setGhPrompt(p => ({ ...p, submitting: false }));
-      showToast('Failed to propose merge');
+      showToast(err?.message || 'Failed to propose merge');
     }
   };
 
@@ -830,16 +1025,17 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
 
               sortedTeammates.forEach((t, idx) => {
                 const isMe = user?.id === t.id;
-                const liveMatch = activePresence.find(
-                  p => p.user?.id === t.id || (p.user?.name && p.user.name === t.name)
+                const liveMatch = combinedLivePresence.find(
+                  (p) => (p.id && p.id === t.id) || p.name.toLowerCase() === t.name.toLowerCase()
                 );
                 if (isMe || liveMatch) {
                   seenKeys.add(t.id);
+                  seenKeys.add(t.name.toLowerCase());
                   liveParticipants.push({
                     clientId: idx + 1,
                     id: t.id,
                     name: t.name,
-                    color: liveMatch?.user?.color || '#3fb950',
+                    color: liveMatch?.color || '#3fb950',
                     avatarUrl: t.avatarUrl,
                     activeFile: liveMatch?.activeFile,
                     isLocal: isMe,
@@ -847,17 +1043,15 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                 }
               });
 
-              activePresence.forEach((p, idx) => {
-                const key = p.user?.id || p.user?.name;
-                if (p.user?.name && key && !seenKeys.has(key)) {
-                  seenKeys.add(key);
+              combinedLivePresence.forEach((p, idx) => {
+                const idKey = p.id || '';
+                const nameKey = p.name.toLowerCase();
+                if (!seenKeys.has(idKey) && !seenKeys.has(nameKey)) {
+                  if (idKey) seenKeys.add(idKey);
+                  seenKeys.add(nameKey);
                   liveParticipants.push({
-                    clientId: 1000 + idx,
-                    id: p.user?.id,
-                    name: p.user.name,
-                    color: p.user.color || '#58a6ff',
-                    avatarUrl: p.user.avatarUrl,
-                    activeFile: p.activeFile,
+                    ...p,
+                    clientId: p.clientId || 1000 + idx,
                   });
                 }
               });
@@ -895,17 +1089,49 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
             <MessageSquare size={13} />
             <span>Chat</span>
           </button>
-          <button
-            type="button"
-            className="px-3 py-1 rounded text-[12px] font-semibold bg-[var(--accent)] text-[var(--bg)] hover:opacity-90 disabled:opacity-50 shrink-0"
-            onClick={handleProposeMerge}
-            disabled={isProposing}
-          >
-            {isProposing ? 'Proposing...' : 'Propose Merge'}
-          </button>
+          {pendingMergeRequest && (pendingMergeRequest.status === 'pending' || pendingMergeRequest.status === 'accepted') ? (
+            <button
+              type="button"
+              className="px-3 py-1 rounded text-[12px] font-semibold bg-amber-400 text-[#111113] hover:opacity-90 shrink-0 flex items-center gap-1.5"
+              onClick={() => setMergeOpen(true)}
+            >
+              <span className="w-2 h-2 rounded-full bg-[#111113] animate-pulse" />
+              <span>
+                Review Merge ({(pendingMergeRequest.merge_votes || []).filter(v => v.decision === 'approve').length}/{Math.max(teammates.length, 1)})
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="px-3 py-1 rounded text-[12px] font-semibold bg-[var(--accent)] text-[var(--bg)] hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+              onClick={handleProposeMerge}
+              disabled={isProposing || !isSandboxOwner}
+              title={isSandboxOwner ? 'Propose a consensus merge to GitHub' : 'Only the sandbox owner can propose a merge'}
+            >
+              {isProposing ? 'Proposing...' : 'Propose Merge'}
+            </button>
+          )}
           <div className="hidden lg:block shrink-0"><InviteButton projectId={params.id} /></div>
         </div>
       </header>
+
+      {pendingMergeRequest && (pendingMergeRequest.status === 'pending' || pendingMergeRequest.status === 'accepted') && !mergeOpen && (
+        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-2 text-amber-200 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span className="font-medium truncate">
+              Merge proposal active ({(pendingMergeRequest.merge_votes || []).filter(v => v.decision === 'approve').length}/{Math.max(teammates.length, 1)} approved) — all teammates must vote to push to GitHub.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMergeOpen(true)}
+            className="px-2.5 py-1 rounded bg-amber-400 text-[#111113] font-semibold hover:opacity-90 shrink-0"
+          >
+            Open & Vote
+          </button>
+        </div>
+      )}
 
       {/* WORKSPACE */}
       <div className="workspace min-h-0 flex-1">
@@ -989,7 +1215,9 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                     // Render DB Teammates first
                     sortedTeammates.forEach(t => {
                       const isMe = user?.id === t.id;
-                      const isOnline = isMe || activePresence.some(p => p.user?.id === t.id || p.user?.name === t.name);
+                      const isOnline = isMe || combinedLivePresence.some(
+                        p => (p.id && p.id === t.id) || p.name.toLowerCase() === t.name.toLowerCase()
+                      );
                       uniqueIds.add(t.id);
                       uniqueNames.add(t.name.toLowerCase());
                       const tm = t as any;
@@ -1011,26 +1239,26 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
                     });
 
                     // Render Live Presence that aren't already in the DB list
-                    activePresence.forEach((p, idx) => {
-                      const presenceId = p.user?.id;
-                      const presenceName = (p.user?.name || '').toLowerCase();
+                    combinedLivePresence.forEach((p, idx) => {
+                      const presenceId = p.id;
+                      const presenceName = p.name.toLowerCase();
                       const alreadyShown = 
                         (presenceId && uniqueIds.has(presenceId)) ||
                         uniqueNames.has(presenceName);
-                      if (p.user?.name && !alreadyShown) {
+                      if (p.name && !alreadyShown) {
                         uniqueIds.add(presenceId || `guest-${idx}`);
                         uniqueNames.add(presenceName);
                         members.push(
                            <div key={`guest-${idx}`} className="flex items-center gap-2 group hover:bg-white/5 px-2 py-1.5 rounded-lg cursor-pointer relative overflow-hidden">
                              <div className="relative shrink-0 z-10">
-                               <div className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] text-white/90 shadow-sm" style={{ backgroundColor: p.user.color || '#6366f1' }}>
-                                 {p.user.name.charAt(0).toUpperCase()}
+                               <div className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] text-white/90 shadow-sm" style={{ backgroundColor: p.color || '#6366f1' }}>
+                                 {p.name.charAt(0).toUpperCase()}
                                </div>
                                <div className="absolute -bottom-0.5 right-0 w-2 h-2 rounded-full border border-[#010409] bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]"></div>
                              </div>
-                             <span className="text-xs text-white/90 font-medium truncate flex-1 z-10 drop-shadow-sm">{p.user.name}</span>
+                             <span className="text-xs text-white/90 font-medium truncate flex-1 z-10 drop-shadow-sm">{p.name}</span>
                              <span className="text-[9px] text-emerald-400/90 font-bold uppercase tracking-widest z-10">Live</span>
-                             <div className="absolute inset-0 opacity-10 blur-xl" style={{ backgroundColor: p.user.color || '#6366f1' }}></div>
+                             <div className="absolute inset-0 opacity-10 blur-xl" style={{ backgroundColor: p.color || '#6366f1' }}></div>
                            </div>
                         );
                       }
@@ -1080,8 +1308,17 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
           {activePanel === 'git' && (
             <div className="flex-1 flex flex-col items-center justify-center p-4 text-center">
               <svg className="w-8 h-8 text-zinc-600 mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="6" cy="6" r="2" /><circle cx="6" cy="18" r="2" /><circle cx="18" cy="9" r="2" /><path d="M6 8v8M6 8c3 0 5-1 6-3m6 4c-3 0-5-1-6-3" /></svg>
-              <span className="text-xs text-zinc-400 mb-4">No uncommitted changes in this branch</span>
-              <button className="bg-white/10 hover:bg-white/20 text-white text-xs px-3 py-1.5 rounded-md transition-colors" onClick={() => setMergeOpen(true)}>Propose Merge</button>
+              <span className="text-xs text-zinc-400 mb-4">
+                {pendingMergeRequest ? 'Consensus merge vote in progress' : 'Ready to sync workspace to GitHub'}
+              </span>
+              <button
+                type="button"
+                disabled={!pendingMergeRequest && !isSandboxOwner}
+                className="bg-white/10 hover:bg-white/20 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs px-3 py-1.5 rounded-md transition-colors"
+                onClick={handleProposeMerge}
+              >
+                {pendingMergeRequest ? 'Review & Vote on Merge' : 'Propose Merge'}
+              </button>
             </div>
           )}
 
@@ -1307,28 +1544,35 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
               <div className="st-item st-lang">{activeFile?.split('.').pop()?.toUpperCase() || 'TXT'}</div>
               <div className="st-item">UTF-8</div>
               <div className="st-item">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    collabStatus === 'synced' || collabStatus === 'connected'
-                      ? 'bg-emerald-400'
-                      : collabStatus === 'connecting' || collabStatus === 'reconnecting'
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-red-400'
-                  }`}
-                />
-                <span>
-                  {collabStatus === 'synced'
-                    ? 'Yjs Synced'
-                    : collabStatus === 'connected'
-                      ? 'Yjs Connected'
-                      : collabStatus === 'connecting'
-                        ? 'Yjs Connecting...'
-                        : collabStatus === 'reconnecting'
-                          ? 'Yjs Reconnecting...'
-                          : collabStatus === 'auth-error'
-                            ? 'Yjs Auth Expired'
-                            : 'Yjs Disconnected'}
-                </span>
+                {(() => {
+                  const displayStatus = activeFile ? collabStatus : roomStatus;
+                  return (
+                    <>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          displayStatus === 'synced' || displayStatus === 'connected'
+                            ? 'bg-emerald-400'
+                            : displayStatus === 'connecting' || displayStatus === 'reconnecting'
+                              ? 'bg-amber-400 animate-pulse'
+                              : 'bg-red-400'
+                        }`}
+                      />
+                      <span>
+                        {displayStatus === 'synced'
+                          ? 'Yjs Synced'
+                          : displayStatus === 'connected'
+                            ? 'Yjs Connected'
+                            : displayStatus === 'connecting'
+                              ? 'Yjs Connecting...'
+                              : displayStatus === 'reconnecting'
+                                ? 'Yjs Reconnecting...'
+                                : displayStatus === 'auth-error'
+                                  ? 'Yjs Auth Expired'
+                                  : 'Yjs Disconnected'}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1342,7 +1586,7 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
         </main>
 
         {/* AI PANEL */}
-        <aside className={`ai-panel shrink-0 ${aiOpen ? 'flex' : 'hidden'} ${mobileAiOpen ? 'mobile-open' : ''} flex-col min-h-0`}>
+        <aside className={`ai-panel shrink-0 ${aiOpen ? 'flex' : 'ai-closed'} ${mobileAiOpen ? 'mobile-open' : ''} flex-col min-h-0`}>
           <div className="ai-ph flex items-center justify-between">
             <div className="ai-title flex items-center">
               <MessageSquare size={14} className="text-[var(--accent)]" />
@@ -1456,7 +1700,17 @@ export default function WorkspacePage({ params }: { params: { id: string } }) {
         isOpen={mergeOpen} 
         onClose={() => setMergeOpen(false)} 
         teammates={teammates} 
-        projectId={params.id} 
+        projectId={params.id}
+        externalRequest={pendingMergeRequest}
+        onVoteComplete={(result) => {
+          notifyMergeEvent({
+            requestId: result.requestId,
+            status: (result.status as MergeSignal['status']) || 'pending',
+            authorId: user?.id,
+            authorName: userName,
+          });
+          refreshMergeRequests(false);
+        }}
       />
 
       {/* Mobile overlay backdrop */}

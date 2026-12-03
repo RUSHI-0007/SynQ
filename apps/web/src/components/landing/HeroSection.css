@@ -8,38 +8,6 @@
   overflow: hidden;
 }
 
-/* Beams */
-.beam {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 100%;
-  height: 600px;
-  pointer-events: none;
-  z-index: 0;
-}
-.beam-wide {
-  position: absolute;
-  top: -200px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 1000px;
-  height: 600px;
-  background: radial-gradient(ellipse at bottom, rgba(255, 255, 255, 0.06) 0%, transparent 60%);
-  filter: blur(40px);
-}
-.beam-thin {
-  position: absolute;
-  top: -100px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 240px;
-  height: 400px;
-  background: radial-gradient(ellipse at bottom, rgba(255, 255, 255, 0.1) 0%, transparent 70%);
-  filter: blur(24px);
-}
-
 /* Monochrome gradient headline */
 .text-grad {
   background: linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%);

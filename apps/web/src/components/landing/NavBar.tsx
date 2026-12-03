@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 import Link from 'next/link';
 import { Menu, X } from 'lucide-react';
-import { RainbowButton } from '@/components/ui/RainbowButton';
+import { RainbowButton } from '@/components/ui/rainbow-button';
 
 interface NavBarProps {
   onLoginClick: () => void;

@@ -1,6 +1,6 @@
 'use client';
 
-import { RainbowButton } from '@/components/ui/RainbowButton';
+import { RainbowButton } from '@/components/ui/rainbow-button';
 
 export function CTASection({ onCtaClick }: { onCtaClick: () => void }) {
   return (

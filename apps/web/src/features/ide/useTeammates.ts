@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import { getApiUrl, getApiHeaders } from '@/lib/api-client';
 
@@ -16,43 +16,33 @@ export function useTeammates(projectId: string) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
+  const fetchTeammates = useCallback(async (silent = false) => {
+    if (!projectId) return;
+    try {
+      if (!silent) setIsLoading(true);
+      const token = await getToken();
+      const res = await fetch(getApiUrl(`api/projects/${projectId}/teammates`), {
+        headers: getApiHeaders(token)
+      });
 
-    async function fetchTeammates() {
-      if (!projectId) return;
-      try {
-        setIsLoading(true);
-        const token = await getToken();
-        const res = await fetch(getApiUrl(`api/projects/${projectId}/teammates`), {
-          headers: getApiHeaders(token)
-        });
-
-        if (!res.ok) {
-          throw new Error('Failed to fetch teammates');
-        }
-
-        const data = await res.json();
-        if (isMounted) {
-          setTeammates(data || []);
-        }
-      } catch (err: any) {
-        if (isMounted) {
-          console.error('[useTeammates] Failed to load real data', err);
-          setTeammates([]); // Strictly empty array on error, no fake users
-          setError(err);
-        }
-      } finally {
-        if (isMounted) setIsLoading(false);
+      if (!res.ok) {
+        throw new Error('Failed to fetch teammates');
       }
+
+      const data = await res.json();
+      setTeammates(data || []);
+    } catch (err: any) {
+      console.error('[useTeammates] Failed to load real data', err);
+      if (!silent) setTeammates([]); // Strictly empty array on initial error, no fake users
+      setError(err);
+    } finally {
+      setIsLoading(false);
     }
-
-    fetchTeammates();
-
-    return () => {
-      isMounted = false;
-    };
   }, [projectId, getToken]);
 
-  return { teammates, isLoading, error };
+  useEffect(() => {
+    fetchTeammates(false);
+  }, [fetchTeammates]);
+
+  return { teammates, isLoading, error, refreshTeammates: () => fetchTeammates(true) };
 }

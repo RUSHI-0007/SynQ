@@ -1,13 +1,14 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { MergeService } from '../services/merge.service';
 import { FsService } from '../services/fs.service';
+import { projectCache } from '../services/project-cache';
 import { supabase } from '../lib/supabase';
 
 const router = Router();
 
 // ─────────────────────────────────────────────────────────────
 // POST /api/merge/propose
-// Creates a new merge request for a project
+// Creates a new merge request for a project (sandbox owner only)
 // ─────────────────────────────────────────────────────────────
 router.post('/propose', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -17,6 +18,39 @@ router.post('/propose', async (req: Request, res: Response, next: NextFunction) 
       res.status(400).json({
         error: 'projectId, authorId, githubOwner, githubRepo are required',
       });
+      return;
+    }
+
+    // Verify sandbox ownership
+    let ownerId = projectCache.get(projectId)?.ownerId;
+    if (!ownerId) {
+      const { data: project } = await supabase
+        .from('projects')
+        .select('ownerid')
+        .eq('id', projectId)
+        .single();
+      ownerId = project?.ownerid;
+    }
+
+    if (ownerId && ownerId !== authorId) {
+      res.status(403).json({
+        error: 'Only the sandbox owner can propose a merge.',
+      });
+      return;
+    }
+
+    // Return any already-pending request instead of creating duplicates
+    const { data: existingPending } = await supabase
+      .from('merge_requests')
+      .select(`*, merge_votes(*)`)
+      .eq('project_id', projectId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existingPending) {
+      res.status(200).json(existingPending);
       return;
     }
 

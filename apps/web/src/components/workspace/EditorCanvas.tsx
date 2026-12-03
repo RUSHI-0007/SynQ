@@ -113,6 +113,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedRef = useRef<string>('');
   const pipInstalledRef = useRef<Set<string>>(new Set());
+  const editorContainerRef = useRef<HTMLDivElement | null>(null);
 
   const { onEditorMount, status, participants, reconnect, errorMessage } = useCollabEditor({
     projectId,
@@ -224,6 +225,16 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     });
   };
 
+  useEffect(() => {
+    const el = editorContainerRef.current;
+    if (!el || !editorInstance || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      editorInstance.layout();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [editorInstance]);
+
   const statusMeta = getStatusPresentation(status);
 
   return (
@@ -269,7 +280,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         </div>
       ) : null}
 
-      <div className="flex-1 min-h-0 relative">
+      <div ref={editorContainerRef} className="flex-1 min-h-0 min-w-0 relative">
         {!activeFile ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--bg)] text-[var(--muted)] gap-3 select-none">
             <FileCode2 size={28} className="text-[var(--muted)] opacity-60" />
@@ -299,7 +310,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
               cursorSmoothCaretAnimation: 'on',
               smoothScrolling: true,
               renderLineHighlight: 'all',
-              wordWrap: 'on'
+              wordWrap: 'on',
+              automaticLayout: true,
             }}
             beforeMount={handleEditorBeforeMount}
             onMount={handleEditorDidMount}

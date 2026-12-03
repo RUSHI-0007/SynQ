@@ -288,7 +288,7 @@ router.get('/:id/teammates', async (req, res, next) => {
       return;
     }
 
-    const finalMembers = members || [];
+    const finalMembers = [...(members || [])];
 
     const { data: projectData } = await supabase
       .from('projects')
@@ -296,11 +296,17 @@ router.get('/:id/teammates', async (req, res, next) => {
       .eq('id', id)
       .single();
 
-    const ownerId = projectData?.ownerId || projectData?.ownerid;
+    const cachedProject = projectCache.get(id);
+    const ownerId = cachedProject?.ownerId || projectData?.ownerId || projectData?.ownerid;
     if (ownerId) {
-      const ownerExists = finalMembers.some((m: any) => m.user_id === ownerId);
-      if (!ownerExists) {
+      const ownerIndex = finalMembers.findIndex((m: any) => m.user_id === ownerId);
+      if (ownerIndex === -1) {
         finalMembers.push({ user_id: ownerId, role: 'owner', custom_role: null });
+      } else {
+        const existingOwner = finalMembers[ownerIndex];
+        if (existingOwner) {
+          finalMembers[ownerIndex] = { ...existingOwner, role: 'owner' };
+        }
       }
     }
 
@@ -447,7 +453,8 @@ router.post('/:id/join', async (req, res, next) => {
     }
 
     const cached = projectCache.get(id);
-    if (!cached) {
+    let ownerId = cached?.ownerId;
+    if (!ownerId) {
       const { data: project, error } = await supabase
         .from('projects')
         .select('*')
@@ -457,14 +464,14 @@ router.post('/:id/join', async (req, res, next) => {
         res.status(404).json({ error: 'Project not found' });
         return;
       }
+      ownerId = project.ownerId || project.ownerid;
     }
 
-    const projectRecord = projectCache.get(id);
-    if (projectRecord) {
+    if (ownerId) {
       await supabase
         .from('project_teammates')
         .upsert(
-          { project_id: id, user_id: projectRecord.ownerId, role: 'owner' },
+          { project_id: id, user_id: ownerId, role: 'owner' },
           { onConflict: 'project_id,user_id' }
         );
     }
@@ -473,7 +480,7 @@ router.post('/:id/join', async (req, res, next) => {
       {
         project_id: id,
         user_id: userId,
-        role: 'member',
+        role: ownerId && userId === ownerId ? 'owner' : 'member',
         custom_role: customRole?.trim() || null,
       },
       { onConflict: 'project_id,user_id' }

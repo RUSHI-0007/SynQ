@@ -427,6 +427,9 @@ button {
   overflow: hidden;
   z-index: 30;
 }
+.ai-panel.ai-closed {
+  display: none;
+}
 .ai-ph {
   display: flex;
   align-items: center;

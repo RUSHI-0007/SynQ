@@ -3,16 +3,16 @@
 import './HeroSection.css';
 
 import { ContainerScroll } from '@/components/ui/container-scroll-animation';
-import { RainbowButton } from '@/components/ui/RainbowButton';
+import { RainbowButton } from '@/components/ui/rainbow-button';
+import { Spotlight } from '@/components/ui/spotlight';
 
 export function HeroSection({ onCtaClick }: { onCtaClick: () => void }) {
   return (
     <section id="hero" className="hero-section">
-      {/* Beams */}
-      <div className="beam">
-        <div className="beam-wide" />
-        <div className="beam-thin" />
-      </div>
+      <Spotlight
+        className="-top-32 left-0 md:-top-20 md:left-60 h-[620px] sm:h-[700px] lg:h-[740px]"
+        fill="white"
+      />
 
       <div className="relative z-10 w-full overflow-hidden flex flex-col items-center pt-10">
         <ContainerScroll
