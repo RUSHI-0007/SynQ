@@ -1,104 +1,115 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { SignedIn, SignedOut, UserButton } from '@clerk/nextjs';
 import Link from 'next/link';
-import { Menu, X } from 'lucide-react';
+import {
+  Component as FloatingGlassNavbar,
+  type NavItem,
+} from '@/components/ui/floating-glassmorphic-navbar-with-morphing-pill-indicator';
 import { RainbowButton } from '@/components/ui/rainbow-button';
 
 interface NavBarProps {
   onLoginClick: () => void;
 }
 
+const SYNQ_NAV_ITEMS: NavItem[] = [
+  { label: 'Features', href: '#capabilities' },
+  { label: 'Platform', href: '#platform' },
+  { label: 'Stack', href: '#foundation' },
+  { label: 'Pricing', href: '#cta' },
+  { label: 'Docs', href: '#footer' },
+];
+
 export function NavBar({ onLoginClick }: NavBarProps) {
-  const [scrolled, setScrolled] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 40);
-    };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
   return (
-    <nav className={`fixed top-0 left-0 w-full h-[60px] flex items-center justify-between px-6 md:px-10 z-[999] transition-all duration-500 ${
-      scrolled ? 'bg-[#09090B]/80 backdrop-blur-xl border-b border-white/10' : 'bg-transparent border-b-transparent'
-    }`}>
-      <Link href="/" className="text-base font-bold tracking-[0.2em] font-display text-white cursor-pointer select-none border-none outline-none hover:opacity-80 transition-opacity">
-        SYN<span className="text-white/50">Q</span>
-      </Link>
-      
-      <div className="hidden md:flex gap-8 text-[13px] font-medium">
-        <a href="#hero" className="text-white/65 hover:text-white transition-colors duration-200">Features</a>
-        <a href="#platform" className="text-white/65 hover:text-white transition-colors duration-200">Platform</a>
-        <a href="#foundation" className="text-white/65 hover:text-white transition-colors duration-200">Stack</a>
-        <a href="#cta" className="text-white/65 hover:text-white transition-colors duration-200">Pricing</a>
-        <a href="#footer" className="text-white/65 hover:text-white transition-colors duration-200">Docs</a>
-      </div>
-
-      <div className="flex gap-4 items-center">
-        <SignedOut>
-          <button 
-            onClick={onLoginClick}
-            className="text-white/80 hover:text-white transition-colors text-[13px] font-medium hidden sm:block"
-          >
-            Log in
-          </button>
-          <RainbowButton onClick={onLoginClick} className="scale-[0.85] origin-right">
-            Get Early Access
-          </RainbowButton>
-        </SignedOut>
-        <SignedIn>
-          <Link href="/dashboard" className="text-white/80 hover:text-white transition-colors text-[13px] font-medium mr-2 hidden sm:block">
-            Dashboard &rarr;
-          </Link>
-          <UserButton afterSignOutUrl="/" />
-        </SignedIn>
-
-        {/* Hamburger Icon */}
-        <button 
-          className="md:hidden text-white ml-2 p-1 focus:outline-none"
-          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+    <FloatingGlassNavbar
+      brandName="SYNQ"
+      brandHref="#hero"
+      brandIcon={
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
         >
-          {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-        </button>
-      </div>
-
-      {/* Mobile Menu Dropdown */}
-      {mobileMenuOpen && (
-        <div className="absolute top-[60px] left-0 w-full bg-[#0a0a10]/95 backdrop-blur-xl border-b border-white/10 md:hidden flex flex-col items-center py-6 gap-6 shadow-2xl z-50 animate-in fade-in slide-in-from-top-4 duration-300">
-          <a href="#hero" onClick={() => setMobileMenuOpen(false)} className="text-white/80 hover:text-white font-medium">Features</a>
-          <a href="#platform" onClick={() => setMobileMenuOpen(false)} className="text-white/80 hover:text-white font-medium">Platform</a>
-          <a href="#foundation" onClick={() => setMobileMenuOpen(false)} className="text-white/80 hover:text-white font-medium">Stack</a>
-          <a href="#cta" onClick={() => setMobileMenuOpen(false)} className="text-white/80 hover:text-white font-medium">Pricing</a>
-          <a href="#footer" onClick={() => setMobileMenuOpen(false)} className="text-white/80 hover:text-white font-medium">Docs</a>
-          
-          <div className="flex flex-col items-center gap-4 mt-4 w-full px-6">
-            <SignedOut>
-              <button 
-                onClick={() => { setMobileMenuOpen(false); onLoginClick(); }}
-                className="text-white font-medium w-full py-2 bg-white/5 rounded-full border border-white/10"
+          <path
+            d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z"
+            stroke="#09090B"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+          <path d="M9 10L12 8.2L15 10V14L12 15.8L9 14V10Z" fill="#09090B" />
+        </svg>
+      }
+      navItems={SYNQ_NAV_ITEMS}
+      defaultActiveHref=""
+      trackSections
+      ctaLabel="Get Early Access"
+      onCtaClick={onLoginClick}
+      rightActions={
+        <>
+          <SignedOut>
+            <button
+              type="button"
+              onClick={onLoginClick}
+              className="px-3 py-1.5 text-[13px] font-medium text-zinc-300 hover:text-white transition-colors"
+            >
+              Log in
+            </button>
+            <RainbowButton
+              type="button"
+              onClick={onLoginClick}
+              className="h-9 rounded-full px-4 text-[13px]"
+            >
+              Get Early Access
+            </RainbowButton>
+          </SignedOut>
+          <SignedIn>
+            <Link
+              href="/dashboard"
+              className="inline-flex h-9 items-center rounded-full bg-white px-4 text-[13px] font-semibold text-[#09090B] hover:bg-zinc-200 transition-colors"
+            >
+              Dashboard &rarr;
+            </Link>
+            <div className="flex items-center pl-1">
+              <UserButton afterSignOutUrl="/" />
+            </div>
+          </SignedIn>
+        </>
+      }
+      mobileFooterActions={
+        <div className="flex flex-col gap-2.5">
+          <SignedOut>
+            <button
+              type="button"
+              onClick={onLoginClick}
+              className="h-10 w-full rounded-full border border-white/15 bg-white/5 text-sm font-medium text-white hover:bg-white/10 transition-colors"
+            >
+              Log in
+            </button>
+            <RainbowButton
+              type="button"
+              onClick={onLoginClick}
+              className="h-11 w-full rounded-full"
+            >
+              Get Early Access
+            </RainbowButton>
+          </SignedOut>
+          <SignedIn>
+            <div className="flex items-center justify-between gap-3 px-1">
+              <Link
+                href="/dashboard"
+                className="flex-1 inline-flex h-10 items-center justify-center rounded-full bg-white px-4 text-sm font-semibold text-[#09090B] hover:bg-zinc-200 transition-colors"
               >
-                Log in
-              </button>
-              <RainbowButton onClick={() => { setMobileMenuOpen(false); onLoginClick(); }} className="w-full">
-                Get Early Access
-              </RainbowButton>
-            </SignedOut>
-            <SignedIn>
-              <Link 
-                href="/dashboard" 
-                onClick={() => setMobileMenuOpen(false)} 
-                className="text-[#09090B] font-semibold w-full py-2 bg-white rounded-full text-center"
-              >
-                Go to Dashboard
+                Go to Dashboard &rarr;
               </Link>
-            </SignedIn>
-          </div>
+              <UserButton afterSignOutUrl="/" />
+            </div>
+          </SignedIn>
         </div>
-      )}
-    </nav>
+      }
+    />
   );
 }

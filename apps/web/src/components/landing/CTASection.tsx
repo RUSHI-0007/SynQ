@@ -22,9 +22,9 @@ export function CTASection({ onCtaClick }: { onCtaClick: () => void }) {
           <RainbowButton onClick={onCtaClick}>
             Start a Sandbox &rarr;
           </RainbowButton>
-          <button className="flex items-center justify-center rounded-full border border-white/10 bg-white/5 px-8 py-4 text-base font-semibold text-white backdrop-blur-md transition-all hover:bg-white/10">
+          <RainbowButton href="#foundation" variant="secondary">
             View Docs
-          </button>
+          </RainbowButton>
         </div>
       </div>
     </section>

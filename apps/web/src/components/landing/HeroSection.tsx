@@ -37,9 +37,9 @@ export function HeroSection({ onCtaClick }: { onCtaClick: () => void }) {
                 <RainbowButton onClick={onCtaClick}>
                   Start a Sandbox &rarr;
                 </RainbowButton>
-                <a href="#platform" className="flex items-center justify-center rounded-full border border-white/10 bg-white/5 px-8 py-4 text-base font-semibold text-white backdrop-blur-md transition-all hover:bg-white/10">
+                <RainbowButton href="#platform" variant="secondary">
                   See how it works ↓
-                </a>
+                </RainbowButton>
               </div>
               <p className="text-xs text-white/40 mb-10">No credit card · Free for hackathons · Start in 30 seconds</p>
             </div>
